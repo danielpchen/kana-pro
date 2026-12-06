@@ -11,7 +11,7 @@ import {
   measureRecall,
   pathLength,
   samplePath,
-  sameFamily,
+  RECALL,
   TOLERANCE,
   type Pt,
 } from './strokes';
@@ -198,27 +198,43 @@ describe('from memory: is it recognisable?', () => {
   });
 
   it('almost never accepts a different kana', () => {
+    // Pairs people could actually confuse: same script, or the same sound in the other script (see rivals.ts).
     const rand = rng(77);
-    const neat = WRITABLE.map((c) => ({ c, d: scrawl(c, rand, { amt: 0.6 }) }));
     const accepted: string[] = [];
     let pairs = 0;
-    for (const { c: a, d } of neat) {
-      // Each drawing's fit to every kana, computed once and reused for every target.
-      const fit = new Map(WRITABLE.map((r) => [r, fitTo(d, r)]));
+    for (const a of WRITABLE) {
+      const d = scrawl(a, rand, { amt: 0.6 });
+      // The drawing's fit to every kana, computed once and reused for every target.
+      const fits = new Map(WRITABLE.map((r) => [r, fitTo(d, r)]));
       for (const b of rivalsFor(a)) {
         pairs++;
-        const m = measureRecall(d, b, []);
-        if (!m) continue;
-        for (const r of rivalsFor(b)) {
-          if (sameFamily(r, b)) continue;
-          if (!m.rival || fit.get(r)! < m.rival.score) m.rival = { char: r, score: fit.get(r)! };
-        }
-        if (decideRecall(m, b).correct) accepted.push(`${a}→${b}`);
+        // Cheap checks first; the full comparison only for drawings that pass them.
+        if (!decideRecall(measureRecall(d, b, [], RECALL, fits), b).correct) continue;
+        if (decideRecall(measureRecall(d, b, rivalsFor(b), RECALL, fits), b).correct) accepted.push(`${a}→${b}`);
       }
     }
     console.log(`different kana accepted: ${accepted.length}/${pairs}`, accepted.join(' '));
-    expect(accepted.length / pairs).toBeLessThan(0.0005);
-    const mustReject = ['シ→ツ', 'ツ→シ', 'ソ→ン', 'ン→ソ', 'ぬ→ね', 'ね→ぬ', 'ほ→は', 'タ→ク', 'ク→タ', 'め→ぬ', 'わ→れ', 'ね→れ'];
+    expect(accepted.length / pairs).toBeLessThan(0.001);
+    const mustReject = ['シ→ツ', 'ツ→シ', 'ソ→ン', 'ン→ソ', 'ぬ→ね', 'ね→ぬ', 'ほ→は', 'ぼ→ば', 'タ→ク', 'ク→タ', 'め→ぬ', 'わ→れ', 'ね→れ', 'お→オ', 'つ→う'];
     expect(accepted.filter((p) => mustReject.includes(p))).toEqual([]);
+  }, 180_000);
+
+  it('accepts writing whose strokes are bent or sheared a little', () => {
+    const rand = rng(12);
+    const rejected = WRITABLE.filter((c) => !judgeRecall(scrawl(c, rand, { amt: 0.8, bend: 1, reverse: 0.5, shuffle: true }), c, rivalsFor(c)).correct);
+    console.log(`bent writing rejected: ${rejected.join(' ')}`);
+    expect(rejected.length / WRITABLE.length).toBeLessThan(0.05);
+  }, 120_000);
+
+  it('accepts a ゛/゜ written higher or further out than usual', () => {
+    const rand = rng(11);
+    for (const c of [...'でがぶぱづ'])
+      for (const [dx, dy] of [[0, -12], [8, -18], [15, -10]]) {
+        const s = scrawl(c, rand, { amt: 0.8 });
+        const n = markOf(c) === 'handakuten' ? 1 : 2;
+        const d = s.map((st, j) => (j >= s.length - n ? st.map((p) => ({ x: p.x + dx, y: p.y + dy })) : st));
+        const r = judgeRecall(d, c, rivalsFor(c));
+        expect(r.correct, `${c} mark moved ${dx},${dy}: ${r.reason}`).toBe(true);
+      }
   }, 120_000);
 });

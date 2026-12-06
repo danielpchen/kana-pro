@@ -211,15 +211,21 @@ function bbox(strokes: Pt[][]) {
   return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
 }
 
-/** Scale and translate the drawing so its bounding box sits on the template's. */
-export function alignTo(user: Pt[][], tmpl: Pt[][]): Pt[][] {
-  if (!user.length) return user;
+/** The scale-and-translate that puts the drawing's bounding box on the template's. */
+function boxTransform(user: Pt[][], tmpl: Pt[][]): (p: Pt) => Pt {
   const ub = bbox(user);
   const tb = bbox(tmpl);
   const s = Math.max(tb.w, tb.h) / Math.max(ub.w, ub.h, 1e-6);
   const ucx = ub.minX + ub.w / 2, ucy = ub.minY + ub.h / 2;
   const tcx = tb.minX + tb.w / 2, tcy = tb.minY + tb.h / 2;
-  return user.map((st) => st.map((p) => ({ x: (p.x - ucx) * s + tcx, y: (p.y - ucy) * s + tcy })));
+  return (p) => ({ x: (p.x - ucx) * s + tcx, y: (p.y - ucy) * s + tcy });
+}
+
+/** Scale and translate the drawing so its bounding box sits on the template's. */
+export function alignTo(user: Pt[][], tmpl: Pt[][]): Pt[][] {
+  if (!user.length) return user;
+  const f = boxTransform(user, tmpl);
+  return user.map((st) => st.map(f));
 }
 
 function nearestIdx(p: Pt, b: Pt[]): number {
@@ -243,22 +249,36 @@ function nearestIdx(p: Pt, b: Pt[]): number {
  * one corner of a different kana.
  */
 function bestFit(drawn: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6): Pt[][] {
-  const start = alignTo(drawn, tmplStrokes);
+  return bestFitWith(drawn, [], tmplCloud, tmplStrokes, iters).fit;
+}
+
+/** bestFit, also carrying `also` along with the same transform (without fitting it). */
+/** Best fit: share of point pairs it listens to, and how far it may rescale the outline fit. */
+const FIT_KEEP = 0.9;
+const FIT_SCALE = 1.25;
+
+function bestFitWith(drawn: Pt[][], also: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6) {
+  const box = boxTransform(drawn, tmplStrokes);
+  const start = drawn.map((st) => st.map(box));
   const base = start.flatMap((s) => densify(s, 3)); // points in bbox-aligned coordinates
   let sx = 1, sy = 1, tx = 0, ty = 0;
   const apply = (p: Pt) => ({ x: p.x * sx + tx, y: p.y * sy + ty });
   for (let k = 0; k < iters; k++) {
     const cur = base.map(apply);
-    // Pairs of (base point, template point).
-    const pa: Pt[] = [], pb: Pt[] = [];
+    // Pairs of (base point, template point), nearest neighbours both ways.
+    const all: { a: Pt; b: Pt; d: number }[] = [];
     cur.forEach((p, i) => {
-      pa.push(base[i]);
-      pb.push(tmplCloud[nearestIdx(p, tmplCloud)]);
+      const q = tmplCloud[nearestIdx(p, tmplCloud)];
+      all.push({ a: base[i], b: q, d: dist(p, q) });
     });
     for (const q of tmplCloud) {
-      pa.push(base[nearestIdx(q, cur)]);
-      pb.push(q);
+      const i = nearestIdx(q, cur);
+      all.push({ a: base[i], b: q, d: dist(cur[i], q) });
     }
+    // Trimmed: the worst-matched pairs (a tail drawn short, a stray mark) don't drag the fit.
+    const cut = [...all.map((x) => x.d)].sort((a, b) => a - b)[Math.floor(FIT_KEEP * (all.length - 1))];
+    const kept = all.filter((x) => x.d <= Math.max(cut, 4));
+    const pa = kept.map((x) => x.a), pb = kept.map((x) => x.b);
     const solve = (get: (p: Pt) => number) => {
       let ma = 0, mb = 0;
       for (let i = 0; i < pa.length; i++) {
@@ -275,8 +295,8 @@ function bestFit(drawn: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6)
       return { s: v > 1e-6 ? cov / v : 1, ma, mb };
     };
     const X = solve((p) => p.x), Y = solve((p) => p.y);
-    // Limit total scale to ±25% of the bounding-box fit and stretch to ±25%.
-    let nx = Math.min(Math.max(X.s, 0.8), 1.25), ny = Math.min(Math.max(Y.s, 0.8), 1.25);
+    // Limit total scale to ±25% of the bounding-box fit, and stretch to ±25%.
+    let nx = Math.min(Math.max(X.s, 1 / FIT_SCALE), FIT_SCALE), ny = Math.min(Math.max(Y.s, 1 / FIT_SCALE), FIT_SCALE);
     const g = Math.sqrt(nx * ny);
     const r = Math.min(Math.max(nx / ny, 0.8), 1.25);
     nx = g * Math.sqrt(r);
@@ -286,7 +306,7 @@ function bestFit(drawn: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6)
     tx = X.mb - sx * X.ma;
     ty = Y.mb - sy * Y.ma;
   }
-  return start.map((st) => st.map(apply));
+  return { fit: start.map((st) => st.map(apply)), also: also.map((st) => st.map((p) => apply(box(p)))) };
 }
 
 function meanNearestTo(a: Pt[], b: Pt[]): number {
@@ -342,6 +362,8 @@ interface Template {
   baseCloud: Pt[];
   /** Where marks go for this kana's family (は/ば/ぱ), if it has one. */
   markZone?: { minX: number; minY: number; maxX: number; maxY: number };
+  /** The family's kana by mark (は / ば / ぱ), same script as this one where possible. */
+  family: Partial<Record<Mark, string>>;
 }
 
 const templates = new Map<string, Template>();
@@ -353,7 +375,11 @@ export function templateFor(char: string): Template {
   const mark = markOf(char);
   const base = strokes.slice(0, strokes.length - (mark === 'dakuten' ? 2 : mark === 'handakuten' ? 1 : 0));
   // The mark zone: where this family's ゛/゜ strokes sit (union over siblings).
-  const family = Object.keys(GLYPHS).filter((c) => sameFamily(c, char) && markOf(c) !== 'none');
+  const members = Object.keys(GLYPHS).filter((c) => sameFamily(c, char) && [...c].length === 1);
+  const byMark: Partial<Record<Mark, string>> = {};
+  // Prefer the same script (ば for は), falling back to the twin (ベ for べ… are identical anyway).
+  for (const c of [...members.filter((c) => baseOf(c) === baseOf(char)), ...members]) byMark[markOf(c)] ??= c;
+  const family = members.filter((c) => markOf(c) !== 'none');
   const markStrokes = family.flatMap((c) => {
     const g = glyphPoints(glyphFor(c)!);
     return g.slice(g.length - (markOf(c) === 'dakuten' ? 2 : 1));
@@ -365,6 +391,7 @@ export function templateFor(char: string): Template {
     base,
     baseCloud: base.flatMap((s) => densify(s, 3)),
     markZone: markStrokes.length ? bbox(markStrokes) : undefined,
+    family: byMark,
   };
   templates.set(char, t);
   return t;
@@ -378,37 +405,108 @@ export const RECALL = {
   /** Short strokes (dots, ticks) drift more in quick writing: their allowance grows by up to this factor. */
   shortBonus: 1,
   /** Strokes shorter than this get the bonus, in proportion. */
-  shortLen: 30,
+  shortLen: 20,
   /** A drawn stroke counts as stray if it is on average this far from the target. */
   extra: 11,
   /** An unrelated kana must fit this much better than the target to overrule it. */
-  margin: 1.3,
+  margin: 1.4,
   /** Mark detection: how far outside the family's mark area a ゛/゜ may land. */
-  zonePad: 9,
-  /** Mark detection: largest a ゛ tick or ゜ circle may be. */
-  markMaxSize: 24,
+  zonePad: 15,
+  /** Mark detection: largest a ゜ circle may be… */
+  markMaxSize: 32,
+  /** …and a ゛ tick. */
+  tickMaxSize: 20,
+  /** A stroke is part of the kana, not its mark, if leaving it out worsens a base stroke's coverage by more than this. */
+  markApart: 2,
 };
 
-/** Read the ゛/゜ in an aligned drawing; also returns which strokes were the mark. */
-function detectMark(strokes: Pt[][], t: Template, opts = RECALL): { mark: Mark; idx: number[] } {
-  const zone = t.markZone;
-  if (!zone) return { mark: 'none', idx: [] };
-  const pad = opts.zonePad;
-  const idx: number[] = [];
-  let circle = false;
-  strokes.forEach((s, i) => {
+/** ゛ ticks or a ゜ loop, from the strokes taken to be the mark ('none' if they are neither). */
+function markKind(strokes: Pt[][]): Mark {
+  if (!strokes.length) return 'none';
+  const shape = strokes.map((s) => {
     const b = bbox([s]);
-    const cx = b.minX + b.w / 2, cy = b.minY + b.h / 2;
-    const inZone = cx >= zone.minX - pad && cx <= zone.maxX + pad && cy >= zone.minY - pad && cy <= zone.maxY + pad;
-    if (!inZone || Math.max(b.w, b.h) > opts.markMaxSize) return;
-    idx.push(i);
+    const side = Math.max(b.w, b.h, 1e-6);
     const len = pathLength(s);
     const gap = dist(s[0], s[s.length - 1]);
-    const size = Math.max(b.w, b.h, 1e-6);
     // A ゜ is a loop: it ends near where it started, or travels far around a small box.
-    if (len > 10 && (gap < 0.35 * len || len > 2.4 * size)) circle = true;
+    if (len > 10 && (gap < 0.35 * len || len > 2.4 * side)) return 'loop';
+    // Two ticks joined in one stroke zigzag.
+    return len > 1.7 * side && side > 4 ? 'zigzag' : 'tick';
   });
-  return { mark: idx.length === 0 ? 'none' : circle ? 'handakuten' : 'dakuten', idx };
+  if (shape.includes('loop')) return strokes.length === 1 ? 'handakuten' : 'none'; // ゜ is one loop, alone
+  // ゛ is two ticks, or one zigzag; a single straight tick or dot is not a mark.
+  return strokes.length >= 2 || shape[0] === 'zigzag' ? 'dakuten' : 'none';
+}
+
+/** Per base stroke of `t`: mean distance from its points to the ink, after sliding toward it. */
+function coverage(t: Template, body: Pt[][], opts = RECALL): number[] {
+  const ink = body.flatMap((s) => densify(s, 2.5));
+  return t.base.map((s) => meanNearestTo(slideToward(densify(s, 2.5), ink, opts.coverShift), ink));
+}
+const coverLimit = (len: number, opts = RECALL) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
+
+/**
+ * Which strokes, if any, are the ゛/゜? Every small stroke is a candidate, and
+ * each choice of candidates is tried: the rest is fitted onto the kana's base
+ * (は for ば). A choice is allowed if the chosen strokes land up and to the
+ * right of the kana, near or beyond where marks go (people often write them
+ * high or far out), and the rest still covers the whole base: so か's third
+ * stroke or ぶ's dots are never taken for a ゛. The allowed choice taking the
+ * most strokes wins; if none leaves the base complete, the best-fitting one.
+ */
+function readMark(drawn: Pt[][], t: Template, opts = RECALL): { body: Pt[][]; mark: Mark; bodyScore: number } {
+  const zone = t.markZone!;
+  const size = Math.max(bbox(drawn).w, bbox(drawn).h);
+  const small = drawn
+    .map((s, i) => ({ i, side: Math.max(bbox([s]).w, bbox([s]).h) }))
+    .filter((c) => c.side <= 0.4 * size)
+    .sort((a, b) => a.side - b.side)
+    .slice(0, 5)
+    .map((c) => c.i);
+  const cloudOf = (al: Pt[][]) => al.flatMap((s) => densify(s, 3));
+  const baseLen = t.base.map((s) => pathLength(s));
+  // The whole drawing fitted onto the kana a mark kind would make (が for ticks), where marks have their place.
+  const wholes = new Map<Mark, { m: Template; fit: Pt[][]; cover: number[] }>();
+  const wholeFor = (mark: Mark) => {
+    if (!wholes.has(mark)) {
+      const m = templateFor(t.family[mark] ?? t.family.dakuten ?? t.family.handakuten!);
+      const fit = bestFit(drawn, m.cloud, m.strokes);
+      wholes.set(mark, { m, fit, cover: coverage(m, fit, opts) });
+    }
+    return wholes.get(mark)!;
+  };
+  type Reading = { body: Pt[][]; mark: Mark; bodyScore: number; n: number; complete: boolean };
+  let best: Reading | null = null;
+  const better = (a: Reading, b: Reading | null) =>
+    !b || (a.complete !== b.complete ? a.complete : a.complete && a.n !== b.n ? a.n > b.n : a.bodyScore < b.bodyScore);
+  for (let mask = 0; mask < 1 << small.length; mask++) {
+    const chosen = small.filter((_, k) => mask & (1 << k));
+    if (chosen.length > 2) continue; // ゛ is two ticks, ゜ one loop
+    const rest = drawn.filter((_, i) => !chosen.includes(i));
+    const marks = drawn.filter((_, i) => chosen.includes(i));
+    if (!rest.length) continue;
+    const mark = markKind(marks);
+    if (chosen.length && mark === 'none') continue; // a lone tick or dot is part of the kana, or stray
+    const { fit, also } = bestFitWith(rest, marks, t.baseCloud, t.base);
+    const pad = opts.zonePad;
+    const placed = also.every((s) => {
+      const b = bbox([s]);
+      const cx = b.minX + b.w / 2, cy = b.minY + b.h / 2;
+      return cx >= zone.minX - pad && cy <= zone.maxY + pad && cx <= VIEW + 40 && cy >= -40 && Math.max(b.w, b.h) <= (mark === 'handakuten' ? opts.markMaxSize : opts.tickMaxSize);
+    });
+    if (!placed) continue;
+    // The rest is a complete kana, and the chosen strokes weren't part of it: with the
+    // whole drawing fitted, leaving them out uncovers nothing (a mark sits apart).
+    const w = chosen.length ? wholeFor(mark) : null;
+    const apart = !w || coverage(w.m, w.fit.filter((_, i) => !chosen.includes(i)), opts).every((d, i) => d <= w.cover[i] + opts.markApart);
+    const complete = apart && coverage(t, fit, opts).every((d, i) => d <= coverLimit(baseLen[i], opts));
+    // Judge the kana in the whole-drawing frame: refitting just the rest would stretch an
+    // incomplete kana over the gap and hide a forgotten stroke.
+    const body = (w ?? wholeFor('none')).fit.filter((_, i) => !chosen.includes(i));
+    const r: Reading = { body, mark, bodyScore: chamfer(cloudOf(fit), t.baseCloud), n: chosen.length, complete };
+    if (better(r, best)) best = r;
+  }
+  return best!; // choosing no strokes is always allowed
 }
 
 export type RecallReason = 'ok' | 'empty' | 'mark' | 'missing' | 'extra' | 'lookalike';
@@ -447,7 +545,14 @@ export function fitTo(user: Pt[][], r: string): number {
   return chamfer(al.flatMap((s) => densify(s, 3)), rt.cloud);
 }
 
-export function measureRecall(user: Pt[][], char: string, rivals: string[] = [], opts = RECALL): RecallMeasure | null {
+export function measureRecall(
+  user: Pt[][],
+  char: string,
+  rivals: string[] = [],
+  opts = RECALL,
+  /** Precomputed fitTo(user, r) by kana, to save time when judging one drawing many ways (tests). */
+  fits?: Map<string, number>,
+): RecallMeasure | null {
   const drawn = user.filter((s) => s.length > 0);
   if (!drawn.length) return null;
   const t = templateFor(char);
@@ -455,35 +560,25 @@ export function measureRecall(user: Pt[][], char: string, rivals: string[] = [],
   const cloudOf = (al: Pt[][]) => al.flatMap((s) => densify(s, 3));
   const own = chamfer(cloudOf(aligned), t.cloud);
 
-  // Read the ゛/゜ from whichever family member (は/ば/ぱ) the drawing fits best:
-  // fitted onto an unmarked kana, a mark can get pushed away from where marks go.
-  let markFit = aligned;
-  if (t.markZone) {
-    let best = own;
-    for (const c of Object.keys(GLYPHS)) {
-      if (c === char || !sameFamily(c, char) || [...c].length !== 1) continue;
-      const ft = templateFor(c);
-      const al = bestFit(drawn, ft.cloud, ft.strokes);
-      const sc = chamfer(cloudOf(al), ft.cloud);
-      if (sc < best) {
-        best = sc;
-        markFit = al;
-      }
-    }
-  }
-  const { mark, idx: markIdx } = detectMark(markFit, t, opts);
-
-  const body = aligned.filter((_, i) => !markIdx.includes(i));
-  const ink = body.flatMap((s) => densify(s, 2.5));
-  const cover = t.base.map((s) => meanNearestTo(slideToward(densify(s, 2.5), ink, opts.coverShift), ink));
+  let body = aligned;
+  let mark: Mark = 'none';
+  if (t.markZone) ({ body, mark } = readMark(drawn, t, opts));
+  const cover = coverage(t, body, opts);
   const stray = body.filter((s) => pathLength(s) > 4).map((s) => meanNearestTo(densify(s, 2.5), t.baseCloud));
 
-  // The unrelated kana the drawing fits best.
+  // The unrelated kana the drawing fits best, among those it reads consistently as: a
+  // rival with a ゛ (ぢ) only counts if the drawing has one, and an unmarked one (か) only if it hasn't.
   let rival: RecallMeasure['rival'];
-  for (const r of rivals) {
-    if (sameFamily(r, char)) continue; // same family: the mark check decides
-    const score = fitTo(drawn, r);
-    if (!rival || score < rival.score) rival = { char: r, score };
+  const scored = rivals
+    .filter((r) => !sameFamily(r, char)) // same family: the mark check decides
+    .map((r) => ({ char: r, score: fits?.get(r) ?? fitTo(drawn, r) }))
+    .sort((a, b) => a.score - b.score);
+  for (const r of scored.slice(0, 6)) {
+    const rt = templateFor(r.char);
+    if (!rt.markZone || readMark(drawn, rt, opts).mark === markOf(r.char)) {
+      rival = r;
+      break;
+    }
   }
   return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival };
 }
@@ -499,8 +594,7 @@ export function decideRecall(m: RecallMeasure | null, char: string, opts = RECAL
     ...extra,
   });
   // 1. Every stroke of the kana (apart from the mark) must be covered by ink.
-  const limit = (len: number) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
-  const uncovered = m.cover.map((d, i) => (d > limit(m.baseLen[i]) ? i : -1)).filter((i) => i >= 0);
+  const uncovered = m.cover.map((d, i) => (d > coverLimit(m.baseLen[i], opts) ? i : -1)).filter((i) => i >= 0);
   if (uncovered.length) return fail('missing', { uncovered });
   // 2. The ゛/゜ must be the right kind, or absent.
   if (m.mark !== m.want) {

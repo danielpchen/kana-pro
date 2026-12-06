@@ -20,6 +20,8 @@ export interface Messiness {
   shuffle?: boolean;
   /** Chance each stroke is joined to the next one without lifting. */
   join?: number;
+  /** Per-stroke shape changes (shear, bowing), as people's curves differ from the textbook's; 1 ≈ noticeable. */
+  bend?: number;
   /** Where the whole kana lands on the pad: scale and offset, as a non-aligned writer would. */
   place?: { k: number; dx: number; dy: number };
 }
@@ -33,7 +35,8 @@ export function scrawl(char: string, rand: () => number, m: Messiness): Pt[][] {
   const aspect = 1 + (rand() - 0.5) * 0.3 * a;
   const rot = (rand() - 0.5) * 0.25 * a;
   let strokes = glyphFor(char)!.strokes.map((d) => {
-    const pts = samplePath(d, 80);
+    let pts = samplePath(d, 80);
+    if (m.bend) pts = bendStroke(pts, rand, m.bend);
     const wob = Math.min(3 * a, 0.08 * pathLength(pts));
     const dx = (rand() - 0.5) * 10 * a, dy = (rand() - 0.5) * 10 * a;
     const sc = 1 + (rand() - 0.5) * 0.4 * a;
@@ -77,4 +80,21 @@ function shuffleArr<T>(arr: T[], rand: () => number): T[] {
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
+}
+
+/** Shear a stroke a little and bow it sideways, keeping its centre. */
+function bendStroke(pts: Pt[], rand: () => number, b: number): Pt[] {
+  const len = pathLength(pts);
+  const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+  const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  const sh = (rand() - 0.5) * 0.5 * b, sv = (rand() - 0.5) * 0.5 * b;
+  const bow = (rand() - 0.5) * 0.16 * b * len;
+  return pts.map((p, i) => {
+    const t = i / (pts.length - 1);
+    const a = pts[Math.max(i - 1, 0)], c = pts[Math.min(i + 1, pts.length - 1)];
+    const dx = c.x - a.x, dy = c.y - a.y, n = Math.hypot(dx, dy) || 1;
+    const off = bow * Math.sin(Math.PI * t);
+    const x = p.x - cx, y = p.y - cy;
+    return { x: cx + x + sh * y + (-dy / n) * off, y: cy + y + sv * x + (dx / n) * off };
+  });
 }

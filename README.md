@@ -55,19 +55,21 @@ The main measure is the *chamfer distance*: for each point of one shape, the dis
 
 **From memory** checks the whole drawing at the end:
 
-1. The drawing is fitted onto the model: scaled and moved, with a little stretch allowed.
-2. **Coverage**: every model stroke must have ink near it. Each stroke may first slide a few units toward the ink, since strokes drift independently, and dots and ticks get a larger allowance.
-3. **゛/゜**: small strokes where the mark goes are read as ゛ (ticks) or ゜ (a loop), and must match the kana. ば for ぱ, or a missing ゛, is wrong.
+1. **Fit**: the drawing is scaled and moved onto the model, with a little stretch allowed. The fit ignores the worst-matching 10% of points, so a stroke drawn short or a mark placed far out doesn't drag the rest.
+2. **゛/゜**: for kana with voiced forms, each choice of small strokes is tried as the mark. Two ticks (or one zigzag) make a ゛, and one loop makes a ゜. The chosen strokes must sit up and to the right of the kana, anywhere from where marks usually go to well beyond. Without them, the rest must still be a complete kana, so か's third stroke or ぶ's dots are never taken for a mark. The mark must match the kana asked for: ば for ぱ, or a missing ゛, is wrong.
+3. **Coverage**: every model stroke must have ink near it. Each stroke may first slide a few units toward the ink, since strokes drift independently, and dots and ticks get a larger allowance.
 4. **Stray ink**: no stroke may be far from the model.
-5. **Lookalikes**: the drawing is also fitted onto every other kana. If one fits clearly better (ね written when ぬ was asked for), the answer is wrong. へ and ヘ are drawn the same, so either is accepted for the other.
+5. **Lookalikes**: the drawing is also fitted onto the kana it could realistically be mistaken for. These are the others in the same script (ね for ぬ) and the same sound in the other script (オ for お). A rival counts only if the drawing reads consistently as it, ゛/゜ included. If one fits clearly better, the answer is wrong. へ and ヘ are drawn the same, so either is accepted for the other.
 
-The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`handwriting.fixtures.ts`): wobble, shifted and resized strokes, stretching, rotation, random stroke order, reversed strokes and strokes joined without lifting the pen. From `strokes.test.ts`:
+The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`handwriting.fixtures.ts`). The distortions are wobble, shifted and resized strokes, sheared and bowed strokes, stretching, rotation, random stroke order, reversed strokes, and strokes joined without lifting the pen. From `strokes.test.ts`:
 
 - **Careful writing:** 100% of 143 kana accepted.
-- **Hurried writing:** about 96% accepted.
-- **Small, off-centre writing** (wobble as large as at full size): about 97% accepted.
-- **A forgotten stroke:** caught in 112 of 115 cases.
-- **Wrong kana:** 4 of 20,300 pairs of different kana accepted as each other.
+- **Hurried writing:** about 98% accepted.
+- **Bent or sheared strokes:** about 98% accepted.
+- **Small, off-centre writing** (wobble as large as at full size): 142 of 143 accepted.
+- **゛/゜ written high or far out:** accepted.
+- **A forgotten stroke:** caught in 111 of 115 cases.
+- **Wrong kana:** 4 of 10,218 realistic pairs accepted as each other.
 
 When a drawing is rejected, the app doesn't guess at the reason; it shows the model to compare with.
 

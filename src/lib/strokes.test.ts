@@ -1,194 +1,185 @@
 import { describe, expect, it } from 'vitest';
-import strokesData from '../data/strokes.json';
 import { ITEMS, isWritable } from '../data/kana';
-import { glyphFor, glyphPoints, judgeRecall, judgeStroke, pathLength, samplePath, TOLERANCE, type Pt, type Rival, type Tolerance } from './strokes';
+import {
+  decideRecall,
+  fitTo,
+  glyphFor,
+  glyphPoints,
+  judgeRecall,
+  judgeStroke,
+  measureRecall,
+  pathLength,
+  samplePath,
+  sameFamily,
+  TOLERANCE,
+  type Pt,
+} from './strokes';
+import { rivalsFor } from './rivals';
+import { rng, scrawl, type Messiness } from './handwriting.fixtures';
 
-const CHARS = Object.keys(strokesData);
-/** Characters the Write mode actually asks for (no standalone small kana). */
+/** Characters the Write mode asks for (no standalone small kana). */
 const WRITABLE = ITEMS.filter(isWritable).map((i) => i.char);
-const rivalsFor = (target: string): Rival[] =>
-  WRITABLE.filter((c) => c !== target && glyphFor(c)!.strokes.length === glyphFor(target)!.strokes.length).map((c) => ({
-    char: c,
-    pts: glyphPoints(glyphFor(c)!),
-  }));
+const HANDAKUTEN = [...'ぱぴぷぺぽパピプペポ'];
 
-// Deterministic PRNG so the "handwriting" is reproducible.
-function rng(seed: number) {
-  return () => {
-    seed = (seed * 1664525 + 1013904223) % 2 ** 32;
-    return seed / 2 ** 32;
-  };
-}
+const CAREFUL: Messiness = { amt: 1, reverse: 0.5, shuffle: true, join: 0.25 };
+const HURRIED: Messiness = { amt: 1.5, reverse: 0.5, shuffle: true, join: 0.25 };
 
-/** Imitate a human stroke: a smooth wobble plus a small offset, many points. */
-function humanize(d: string, rand: () => number, wobble = 3, offset = 3): Pt[] {
-  const pts = samplePath(d, 80);
-  // A person's wobble is proportional to the stroke: nobody zigzags 3 units on a dot.
-  wobble = Math.min(wobble, 0.06 * pathLength(pts));
-  const dx = (rand() - 0.5) * 2 * offset;
-  const dy = (rand() - 0.5) * 2 * offset;
-  const ph = rand() * Math.PI * 2;
-  const freq = 1 + rand() * 2;
-  return pts.map((p, i) => {
-    const t = i / pts.length;
-    return {
-      x: p.x + dx + wobble * Math.sin(ph + t * freq * Math.PI * 2),
-      y: p.y + dy + wobble * Math.cos(ph * 1.3 + t * freq * Math.PI * 2),
-    };
+/** A ゜ drawn as a circle around the template's, starting anywhere and going either way. */
+function circle(tmpl: Pt[], startAngle: number, clockwise: boolean): Pt[] {
+  const cx = tmpl.reduce((s, p) => s + p.x, 0) / tmpl.length;
+  const cy = tmpl.reduce((s, p) => s + p.y, 0) / tmpl.length;
+  const r = Math.max(...tmpl.map((p) => Math.hypot(p.x - cx, p.y - cy)));
+  return Array.from({ length: 40 }, (_, i) => {
+    const a = startAngle + (clockwise ? 1 : -1) * (i / 39) * 2 * Math.PI;
+    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
   });
 }
 
-/**
- * Messier handwriting: each stroke shifted, resized and wobbling a little,
- * and the whole character slightly stretched and rotated.
- */
-function scrawl(c: string, rand: () => number): Pt[][] {
-  const aspect = 1 + (rand() - 0.5) * 0.2, rot = (rand() - 0.5) * 0.17;
-  return glyphFor(c)!.strokes.map((d) => {
-    const pts = samplePath(d, 80);
-    const wob = Math.min(3, 0.06 * pathLength(pts));
-    const dx = (rand() - 0.5) * 8, dy = (rand() - 0.5) * 8, sc = 1 + (rand() - 0.5) * 0.3;
-    const ph = rand() * 6.28, fr = 1 + rand() * 2;
-    const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
-    return pts.map((p, i) => {
-      const t = i / pts.length;
-      const x = ((p.x - cx) * sc + cx + dx + wob * Math.sin(ph + t * fr * 6.28) - 54) * aspect;
-      const y = (p.y - cy) * sc + cy + dy + wob * Math.cos(ph * 1.3 + t * fr * 6.28) - 54;
-      return { x: x * Math.cos(rot) - y * Math.sin(rot) + 54, y: x * Math.sin(rot) + y * Math.cos(rot) + 54 };
-    });
-  });
-}
-
-const transform = (s: Pt[], k: number, tx: number, ty: number) => s.map((p) => ({ x: p.x * k + tx, y: p.y * k + ty }));
-
-function drawGuided(char: string, strokes: Pt[][], tol: Tolerance) {
+/** Write a kana stroke by stroke in guided mode; returns the strokes left unmatched. */
+function writeGuided(char: string, strokes: Pt[][]) {
   const tmpl = glyphPoints(glyphFor(char)!);
   const pending = tmpl.map((_, i) => i);
-  return strokes.map((s, i) => {
-    const v = judgeStroke(s, tmpl, i, pending.slice(i), tol);
-    return v.kind;
+  const rejected: number[] = [];
+  strokes.forEach((s, i) => {
+    const j = judgeStroke(s, tmpl, pending, TOLERANCE.guided);
+    if (j === null) rejected.push(i);
+    else pending.splice(pending.indexOf(j), 1);
   });
+  return { rejected, pending };
 }
 
-describe('guided stroke matching', () => {
-  it('accepts slightly wobbly, offset strokes for every kana', () => {
+describe('guided: one stroke at a time, any order or direction', () => {
+  it('accepts every kana written in a random order with strokes reversed', () => {
     const rand = rng(1);
     const failures: string[] = [];
-    for (const c of CHARS) {
-      const g = glyphFor(c)!;
-      const kinds = drawGuided(c, g.strokes.map((d) => humanize(d, rand)), TOLERANCE.guided);
-      if (kinds.some((k) => k !== 'ok')) failures.push(`${c}:${kinds.join(',')}`);
+    for (const c of WRITABLE) {
+      // Guided mode is one stroke per template stroke, so no joining here.
+      const { rejected, pending } = writeGuided(c, scrawl(c, rand, { amt: 0.8, reverse: 0.5, shuffle: true }));
+      if (rejected.length || pending.length) failures.push(c);
     }
     expect(failures).toEqual([]);
   });
 
-  it('flags strokes drawn backwards (long, open strokes)', () => {
-    const rand = rng(2);
-    let checked = 0;
-    for (const c of CHARS) {
-      const g = glyphFor(c)!;
-      const tmpl = glyphPoints(g);
-      tmpl.forEach((t, i) => {
-        const len = t.slice(1).reduce((a, p, k) => a + Math.hypot(p.x - t[k].x, p.y - t[k].y), 0);
-        const endGap = Math.hypot(t[0].x - t[t.length - 1].x, t[0].y - t[t.length - 1].y);
-        if (len < 25 || endGap < 0.5 * len) return; // short or loop-like: direction is ambiguous
-        const backwards = humanize(g.strokes[i], rand).reverse();
-        const v = judgeStroke(backwards, tmpl, i, tmpl.map((_, j) => j).slice(i), TOLERANCE.guided);
-        expect.soft(v.kind, `${c} stroke ${i + 1}`).toBe('direction');
-        checked++;
+  it('accepts a ゜ drawn clockwise or anticlockwise from any starting point', () => {
+    for (const c of HANDAKUTEN) {
+      const tmpl = glyphPoints(glyphFor(c)!);
+      const ring = tmpl[tmpl.length - 1];
+      for (const start of [0, 1.5, 3, 4.5])
+        for (const cw of [true, false]) {
+          const j = judgeStroke(circle(ring, start, cw), tmpl, [tmpl.length - 1], TOLERANCE.guided);
+          expect(j, `${c} start ${start} ${cw ? 'cw' : 'ccw'}`).toBe(tmpl.length - 1);
+        }
+    }
+  });
+
+  it('matches the stroke that was drawn, not the next one in textbook order', () => {
+    const tmpl = glyphPoints(glyphFor('け')!);
+    expect(judgeStroke(samplePath(glyphFor('け')!.strokes[2], 60), tmpl, [0, 1, 2], TOLERANCE.guided)).toBe(2);
+  });
+
+  it('rejects a long stroke turned sideways', () => {
+    let tried = 0, accepted = 0;
+    for (const c of WRITABLE) {
+      const tmpl = glyphPoints(glyphFor(c)!);
+      tmpl.forEach((s, i) => {
+        // Long open strokes only: a ゜ circle looks the same turned.
+        if (pathLength(s) < 30 || Math.hypot(s[0].x - s.at(-1)!.x, s[0].y - s.at(-1)!.y) < 0.35 * pathLength(s)) return;
+        const cx = s.reduce((a, p) => a + p.x, 0) / s.length, cy = s.reduce((a, p) => a + p.y, 0) / s.length;
+        tried++;
+        const turned = s.map((p) => ({ x: cx - (p.y - cy), y: cy + (p.x - cx) }));
+        // Only against the stroke it came from: it may legitimately fit another one (に, け).
+        if (judgeStroke(turned, tmpl, [i], TOLERANCE.guided) !== null) accepted++;
       });
     }
-    expect(checked).toBeGreaterThan(100);
-  });
-
-  it('tells ン from ソ by the direction of the second stroke', () => {
-    const rand = rng(3);
-    const so = glyphFor('ソ')!;
-    const n = glyphFor('ン')!;
-    // Writing ソ while asked for ン: second stroke must not be accepted.
-    const kinds = drawGuided('ン', so.strokes.map((d) => humanize(d, rand)), TOLERANCE.guided);
-    expect(kinds[1]).not.toBe('ok');
-    const kinds2 = drawGuided('ソ', n.strokes.map((d) => humanize(d, rand)), TOLERANCE.guided);
-    expect(kinds2[1]).not.toBe('ok');
-  });
-
-  it('reports wrong stroke order', () => {
-    const rand = rng(4);
-    const g = glyphFor('け')!;
-    const tmpl = glyphPoints(g);
-    const v = judgeStroke(humanize(g.strokes[1], rand), tmpl, 0, [0, 1, 2], TOLERANCE.guided);
-    expect(v).toEqual({ kind: 'order', stroke: 1 });
+    console.log(`sideways strokes accepted: ${accepted}/${tried}`);
+    expect(accepted / tried).toBeLessThan(0.07);
   });
 });
 
-describe('recall matching', () => {
-  it('accepts a correct drawing at a different size and position', () => {
-    const rand = rng(5);
-    const failures: string[] = [];
-    for (const c of WRITABLE) {
-      const g = glyphFor(c)!;
-      const k = 0.6 + rand() * 0.5;
-      const tx = 20 * rand(), ty = 20 * rand();
-      const drawn = g.strokes.map((d) => transform(humanize(d, rand, 2.5, 2), k, tx, ty));
-      const r = judgeRecall(drawn, glyphPoints(g), TOLERANCE.recall, rivalsFor(c));
-      if (!r.correct) failures.push(`${c}:${r.strokes.join(',')}${r.lookalike ? ' ~' + r.lookalike : ''}`);
-    }
-    expect(failures).toEqual([]);
-  });
+describe('from memory: is it recognisable?', () => {
+  const acceptance = (m: Messiness, seed: number) => {
+    const rand = rng(seed);
+    const rejected = WRITABLE.filter((c) => !judgeRecall(scrawl(c, rand, m), c, rivalsFor(c)).correct);
+    return { rate: 1 - rejected.length / WRITABLE.length, rejected };
+  };
 
-  it('accepts most messy-but-correct handwriting', () => {
-    let ok = 0, n = 0;
-    for (const seed of [11, 12, 13, 14]) {
-      const rand = rng(seed);
-      for (const c of WRITABLE) {
-        n++;
-        if (judgeRecall(scrawl(c, rand), glyphPoints(glyphFor(c)!), TOLERANCE.recall, rivalsFor(c)).correct) ok++;
+  it('accepts careful handwriting in any stroke order, direction or joined', () => {
+    const { rejected } = acceptance(CAREFUL, 3);
+    expect(rejected).toEqual([]);
+  }, 120_000);
+
+  it('accepts most hurried handwriting', () => {
+    const { rate, rejected } = acceptance(HURRIED, 3);
+    console.log(`hurried handwriting accepted: ${(rate * 100).toFixed(1)}%; rejected ${rejected.join(' ')}`);
+    expect(rate).toBeGreaterThan(0.92);
+  }, 120_000);
+
+  it('accepts a kana written anywhere on the pad at any size', () => {
+    const rand = rng(5);
+    const rejected = WRITABLE.filter((c) => {
+      const place = { k: 0.55 + rand() * 0.55, dx: (rand() - 0.5) * 30, dy: (rand() - 0.5) * 30 };
+      return !judgeRecall(scrawl(c, rand, { amt: 0.6, place }), c, rivalsFor(c)).correct;
+    });
+    expect(rejected).toEqual([]);
+  }, 120_000);
+
+  it('accepts a ゜ drawn either way round', () => {
+    const rand = rng(6);
+    for (const c of HANDAKUTEN) {
+      const strokes = scrawl(c, rand, { amt: 0.6 });
+      const tmpl = glyphPoints(glyphFor(c)!);
+      for (const cw of [true, false]) {
+        strokes[strokes.length - 1] = circle(tmpl[tmpl.length - 1], rand() * 6.28, cw);
+        const r = judgeRecall(strokes, c, rivalsFor(c));
+        expect(r.correct, `${c} ${cw ? 'clockwise' : 'anticlockwise'}: ${r.reason}`).toBe(true);
       }
     }
-    console.log(`messy handwriting accepted: ${ok}/${n}`);
-    expect(ok / n).toBeGreaterThan(0.95);
   });
 
-  it('names the lookalike when ね is written for ぬ', () => {
-    const rand = rng(8);
-    const ne = glyphFor('ね')!;
-    const drawn = ne.strokes.map((d) => humanize(d, rand, 1.5, 1.5));
-    const r = judgeRecall(drawn, glyphPoints(glyphFor('ぬ')!), TOLERANCE.recall, rivalsFor('ぬ'));
-    expect(r.correct).toBe(false);
-  });
-
-  it('rejects wrong stroke order and wrong stroke count', () => {
-    const rand = rng(6);
-    const g = glyphFor('か')!;
-    const strokes = g.strokes.map((d) => humanize(d, rand));
-    const swapped = [strokes[1], strokes[0], strokes[2]];
-    const r = judgeRecall(swapped, glyphPoints(g));
-    expect(r.correct).toBe(false);
-    expect(r.strokes.slice(0, 2)).toEqual(['order', 'order']);
-    const short = judgeRecall(strokes.slice(0, 2), glyphPoints(g));
-    expect(short.correct).toBe(false);
-    expect(short.strokes[2]).toBe('missing');
-  });
-
-  it('rarely accepts a different kana', () => {
+  it('rejects the wrong ゛/゜, or a missing one', () => {
     const rand = rng(7);
-    // Pairs that are genuinely the same shape in hiragana and katakana.
-    const twins = new Set(['へヘ', 'べベ', 'ぺペ']);
+    const cases: [drawn: string, asked: string][] = [
+      ['ぱ', 'ば'], ['ば', 'ぱ'], ['は', 'ば'], ['ば', 'は'], ['か', 'が'], ['が', 'か'], ['く', 'ぐ'], ['ハ', 'パ'], ['ヘ', 'ぺ'],
+    ];
+    for (const [drawn, asked] of cases) {
+      const r = judgeRecall(scrawl(drawn, rand, { amt: 0.6 }), asked, rivalsFor(asked));
+      expect(r.correct, `${drawn} for ${asked}`).toBe(false);
+      expect(r.reason, `${drawn} for ${asked}`).toBe('mark');
+    }
+    // へ and ヘ are drawn identically, so either is fine for the other.
+    expect(judgeRecall(scrawl('ベ', rand, { amt: 0.6 }), 'べ', rivalsFor('べ')).correct).toBe(true);
+  });
+
+  it('rejects a kana with a stroke left out', () => {
+    const strokes = scrawl('か', rng(8), { amt: 0.6 });
+    const r = judgeRecall(strokes.slice(0, 2), 'か', rivalsFor('か'));
+    expect(r.correct).toBe(false);
+    expect(r.reason).toBe('missing');
+    expect(r.uncovered).toEqual([2]);
+  });
+
+  it('almost never accepts a different kana', () => {
+    const rand = rng(77);
+    const neat = WRITABLE.map((c) => ({ c, d: scrawl(c, rand, { amt: 0.6 }) }));
     const accepted: string[] = [];
     let pairs = 0;
-    for (const a of WRITABLE) {
-      for (const b of WRITABLE) {
-        if (a === b || twins.has(a + b) || twins.has(b + a)) continue;
-        const ga = glyphFor(a)!;
-        const gb = glyphFor(b)!;
-        if (ga.strokes.length !== gb.strokes.length) continue;
+    for (const { c: a, d } of neat) {
+      // Each drawing's fit to every kana, computed once and reused for every target.
+      const fit = new Map(WRITABLE.map((r) => [r, fitTo(d, r)]));
+      for (const b of rivalsFor(a)) {
         pairs++;
-        const drawn = ga.strokes.map((d) => humanize(d, rand, 2, 2));
-        if (judgeRecall(drawn, glyphPoints(gb), TOLERANCE.recall, rivalsFor(b)).correct) accepted.push(`${a}→${b}`);
+        const m = measureRecall(d, b, []);
+        if (!m) continue;
+        for (const r of rivalsFor(b)) {
+          if (sameFamily(r, b)) continue;
+          if (!m.rival || fit.get(r)! < m.rival.score) m.rival = { char: r, score: fit.get(r)! };
+        }
+        if (decideRecall(m, b).correct) accepted.push(`${a}→${b}`);
       }
     }
-    console.log(`false accepts: ${accepted.length}/${pairs}`, accepted.join(' '));
-    expect(accepted.length / pairs).toBeLessThan(0.002);
-    for (const [a, b] of [['シ', 'ツ'], ['ツ', 'シ'], ['ソ', 'ン'], ['ン', 'ソ']]) expect(accepted).not.toContain(`${a}→${b}`);
-  });
+    console.log(`different kana accepted: ${accepted.length}/${pairs}`, accepted.join(' '));
+    expect(accepted.length / pairs).toBeLessThan(0.0005);
+    const mustReject = ['シ→ツ', 'ツ→シ', 'ソ→ン', 'ン→ソ', 'ぬ→ね', 'ね→ぬ', 'ほ→は', 'タ→ク', 'ク→タ', 'め→ぬ', 'わ→れ', 'ね→れ'];
+    expect(accepted.filter((p) => mustReject.includes(p))).toEqual([]);
+  }, 120_000);
 });

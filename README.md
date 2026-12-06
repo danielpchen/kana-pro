@@ -4,7 +4,7 @@ A web app (installable on phones as a PWA) for learning hiragana and katakana, i
 
 - **Learn**: kana charts; for each kana, a stroke-order animation, its sound, the kanji it came from, the same sound in the other script, and a tracing pad.
 - **Read**: flashcard drills. Answer by picking the romaji, typing it (Hepburn and Kunrei spellings both accepted, as is kana typed on a Japanese keyboard), hearing the sound and picking the kana, matching hiragana to katakana, or grading yourself on a flashcard.
-- **Write**: write kana on a grid at three levels: *trace*, *guided* (each stroke checked as you draw it), and *from memory* (the whole kana checked at the end).
+- **Write**: write kana on a grid at three levels: *trace*, *guided* (each stroke checked as you draw it) and *from memory* (the whole kana checked at the end). Only whether the kana is recognisable counts; stroke order, direction and where a stroke starts are never marked wrong.
 
 Progress uses a simple spaced-repetition system, tracked separately for reading and writing, and is saved in the browser (`localStorage`).
 
@@ -43,20 +43,29 @@ Any other static host also works (Cloudflare Pages, Netlify, Vercel): set the bu
 
 ## How handwriting checking works
 
-No general handwriting recognition is used. The app always knows which kana you were asked to write, so `src/lib/strokes.ts` compares each stroke you draw with the matching stroke from [KanjiVG](https://kanjivg.tagaini.net/):
+No general handwriting recognition is used. The app always knows which kana you were asked to write, so `src/lib/strokes.ts` compares your drawing with that kana's strokes from [KanjiVG](https://kanjivg.tagaini.net/). It checks only whether the result is recognisable. Stroke order, stroke direction and where a stroke starts (a ゜ can be drawn either way round) don't matter.
 
-1. Both strokes are resampled to 32 evenly spaced points.
-2. **Position**: the average distance between matching points.
-3. **Shape**: the same distance after scaling each stroke to unit size.
-4. **Direction**: comparing the forward and reversed distances. This is what tells ソ from ン and シ from ツ.
-5. If the stroke fits a different stroke that hasn't been written yet, it's reported as wrong stroke order.
+The main measure is the *chamfer distance*: for each point of one shape, the distance to the nearest point of the other, averaged both ways. It looks only at where the ink is, not how it got there.
 
-In *from memory* mode the whole drawing is first scaled and centred onto the template. As a last check, the drawing is scored against every other kana with the same number of strokes. If one of them fits clearly better (for example ね written when ぬ was asked for), the answer is marked wrong and that kana is named.
+**Trace and guided** check one stroke at a time. A stroke is accepted if it matches any stroke not yet written:
 
-The thresholds in `TOLERANCE` were tuned in `strokes.test.ts` on generated handwriting with wobble, offsets, resized strokes, stretching and rotation:
+- **Position**: chamfer distance to the model stroke.
+- **Length**: roughly the same as the model stroke.
+- **Shape**: both strokes are scaled to unit size and compared point by point, in whichever direction fits better. Loops such as ゜ are compared as point sets, so they can start anywhere.
 
-- About 99% of messy but correct drawings are accepted.
-- 0 of 4,456 pairs of different kana are accepted as each other.
+**From memory** checks the whole drawing at the end:
+
+1. The drawing is fitted onto the model: scaled and moved, with a little stretch allowed.
+2. **Coverage**: every model stroke must have ink near it, otherwise the missing part is shown dashed.
+3. **゛/゜**: small strokes where the mark goes are read as ゛ (ticks) or ゜ (a loop), and must match the kana. ば for ぱ, or a missing ゛, is wrong.
+4. **Stray ink**: no stroke may be far from the model.
+5. **Lookalikes**: the drawing is also fitted onto every other kana. If one fits clearly better (ね written when ぬ was asked for), the answer is wrong and that kana is named. へ and ヘ are drawn the same, so either is accepted for the other.
+
+The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`handwriting.fixtures.ts`): wobble, shifted and resized strokes, stretching, rotation, random stroke order, reversed strokes and strokes joined without lifting the pen. From `strokes.test.ts`:
+
+- **Careful writing:** 100% of 143 kana accepted.
+- **Hurried writing:** about 94% accepted.
+- **Wrong kana:** 4 of 20,300 pairs of different kana accepted as each other.
 
 Real handwriting may need further tuning.
 

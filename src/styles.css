@@ -655,6 +655,7 @@ kbd {
 .stroke-next,
 .stroke-hint,
 .stroke-user,
+.stroke-missing,
 .stroke-wrong {
   fill: none;
   stroke-linecap: round;
@@ -992,18 +993,14 @@ kbd {
 .stroke-user.st-ok {
   stroke: var(--good);
 }
-.stroke-user.st-direction,
-.stroke-user.st-order {
-  stroke: var(--warn);
-}
-.stroke-user.st-shape {
+.stroke-user.st-bad {
   stroke: var(--bad);
 }
-.stroke-num-user {
-  font-size: 7px;
-  font-weight: 700;
-  font-family: var(--font-ui);
-  fill: var(--ink-2);
+.stroke-missing {
+  stroke: var(--bad);
+  stroke-width: 3;
+  stroke-dasharray: 3 3;
+  opacity: 0.8;
 }
 .stroke-wrong {
   stroke: var(--bad);
@@ -1028,27 +1025,6 @@ kbd {
 }
 .tone-info {
   color: var(--muted);
-}
-.recall-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  justify-content: center;
-  font-size: 0.9rem;
-}
-.recall-list .st-ok {
-  color: var(--good);
-}
-.recall-list .st-direction,
-.recall-list .st-order {
-  color: var(--warn);
-}
-.recall-list .st-shape,
-.recall-list .st-missing {
-  color: var(--bad);
 }
 .model {
   display: flex;

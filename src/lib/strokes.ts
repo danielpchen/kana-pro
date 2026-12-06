@@ -1,18 +1,19 @@
 // Stroke geometry and handwriting checks.
 //
-// We never need open-ended handwriting recognition: the app knows which kana
-// the learner is supposed to write. So each drawn stroke is compared with the
-// matching KanjiVG template stroke (109×109 coordinate space):
+// The question we answer is "is this recognisably the kana that was asked
+// for?", not "was it written in the textbook way". So nothing here depends on
+// stroke order, stroke direction, where a stroke starts (a ゜ circle can start
+// anywhere and go either way), or even the number of strokes.
 //
-//   1. Both strokes are resampled to N evenly spaced points.
-//   2. fwd = mean distance between corresponding points.
-//      rev = the same with the drawn stroke reversed.
-//   3. fwd small            → right stroke, right direction.
-//      rev small, fwd large → right stroke, drawn backwards (ソ vs ン).
-//      matches another not-yet-written stroke instead → wrong stroke order.
+// The core measure is the chamfer distance between two sets of points: for
+// every point in one set, the distance to the nearest point in the other,
+// averaged both ways. It only looks at where ink is, not how it got there.
 //
-// Guided/trace modes compare in absolute coordinates (the grid gives the frame).
-// Recall mode first scales and centres the whole drawing onto the template.
+// - Guided / trace: each drawn stroke is matched against the strokes of the
+//   kana that haven't been written yet, in any order and either direction.
+// - From memory: the whole drawing is scaled onto the template and scored, and
+//   also scored against every other kana. It passes if it fits the target
+//   about as well as or better than any other kana, and isn't a scribble.
 
 import { svgPathProperties } from 'svg-path-properties';
 import strokesData from '../data/strokes.json';
@@ -90,24 +91,32 @@ export function resample(pts: Pt[], n = N): Pt[] {
   return out;
 }
 
-function meanDist(a: Pt[], b: Pt[]): number {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += dist(a[i], b[i]);
-  return s / a.length;
+/** Points along a polyline about `spacing` units apart. */
+export function densify(pts: Pt[], spacing = 2): Pt[] {
+  return resample(pts, Math.max(2, Math.ceil(pathLength(pts) / spacing) + 1));
 }
 
-export interface Metrics {
-  /** Mean point distance, drawn in the same direction as the template. */
-  fwd: number;
-  /** Mean point distance with the drawn stroke reversed. */
-  rev: number;
-  /** The same two, after scaling each stroke to unit size: pure shape. */
-  shape: number;
-  shapeRev: number;
-  lenRatio: number;
+function meanNearest(a: Pt[], b: Pt[]): number {
+  let sum = 0;
+  for (const p of a) {
+    let best = Infinity;
+    for (const q of b) {
+      const dx = p.x - q.x, dy = p.y - q.y;
+      const d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    sum += Math.sqrt(best);
+  }
+  return sum / a.length;
 }
 
-/** Centre a stroke on its centroid and scale its larger side to 1. */
+/** Symmetric mean nearest-point distance: blind to order, direction and start point. */
+export function chamfer(a: Pt[], b: Pt[]): number {
+  if (!a.length || !b.length) return Infinity;
+  return (meanNearest(a, b) + meanNearest(b, a)) / 2;
+}
+
+/** Centre on the centroid and scale the larger side to 1: shape without position or size. */
 function normalizeShape(pts: Pt[]): Pt[] {
   let cx = 0, cy = 0;
   for (const p of pts) {
@@ -116,93 +125,79 @@ function normalizeShape(pts: Pt[]): Pt[] {
   }
   cx /= pts.length;
   cy /= pts.length;
-  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
-  const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e-6);
+  const b = bbox([pts]);
+  const size = Math.max(b.w, b.h, 1e-6);
   return pts.map((p) => ({ x: (p.x - cx) / size, y: (p.y - cy) / size }));
 }
 
-export function compare(user: Pt[], tmpl: Pt[]): Metrics {
-  const u = resample(user, tmpl.length);
-  const ur = [...u].reverse();
-  const nt = normalizeShape(tmpl);
-  return {
-    fwd: meanDist(u, tmpl),
-    rev: meanDist(ur, tmpl),
-    shape: meanDist(normalizeShape(u), nt),
-    shapeRev: meanDist(normalizeShape(ur), nt),
-    lenRatio: pathLength(user) / Math.max(pathLength(tmpl), 1e-6),
-  };
-}
-
-const isShort = (tmpl: Pt[]) => pathLength(tmpl) < 16;
-/** Closed-ish strokes (the ゜ circle) can reasonably be drawn either way round. */
-const isLoop = (tmpl: Pt[]) => dist(tmpl[0], tmpl[tmpl.length - 1]) < 0.3 * pathLength(tmpl);
+// ── Guided / trace: one stroke at a time ──
 
 export interface Tolerance {
-  /** Max mean point distance, in 109-unit grid coordinates. */
+  /** Max chamfer distance, in 109-unit grid coordinates. */
   pos: number;
-  /** Max mean point distance after scaling each stroke to unit size. */
+  /** Max shape difference after scaling both strokes to unit size (see shapeDistance). */
   shape: number;
   /** Allowed range of drawn length ÷ template length. */
   lenMin: number;
   lenMax: number;
 }
 
-export const TOLERANCE: Record<'trace' | 'guided' | 'recall', Tolerance> = {
-  // Tuned in strokes.test.ts against synthetic handwriting: recall keeps ~98%
-  // of correct drawings while accepting ~0.2% of other kana, before rivals.
-  trace: { pos: 15, shape: 0.2, lenMin: 0.4, lenMax: 2.5 },
-  guided: { pos: 20, shape: 0.22, lenMin: 0.4, lenMax: 2.5 },
-  recall: { pos: 12, shape: 0.2, lenMin: 0.6, lenMax: 1.7 },
+export const TOLERANCE: Record<'trace' | 'guided', Tolerance> = {
+  // Tuned in strokes.test.ts against finger-like synthetic handwriting.
+  trace: { pos: 12, shape: 0.16, lenMin: 0.4, lenMax: 2.5 },
+  guided: { pos: 16, shape: 0.18, lenMin: 0.35, lenMax: 2.8 },
 };
 
-export type Fit = 'ok' | 'direction' | 'none';
+/** Dakuten ticks and the like: too small for their shape to be judged. */
+const isShort = (tmpl: Pt[]) => pathLength(tmpl) < 16;
+
+/** How well a drawn stroke fits a template stroke (lower is better), or null if it doesn't. */
+export function strokeFit(user: Pt[], tmpl: Pt[], tol: Tolerance): number | null {
+  const short = isShort(tmpl);
+  const ratio = pathLength(user) / Math.max(pathLength(tmpl), 1e-6);
+  if (!short && (ratio < tol.lenMin || ratio > tol.lenMax)) return null;
+  const u = densify(user);
+  const t = densify(tmpl);
+  const pos = chamfer(u, t);
+  if (pos > tol.pos) return null;
+  if (!short && shapeDistance(user, tmpl) > tol.shape) return null;
+  return pos;
+}
+
+/** A closed loop such as ゜: it may be started anywhere. */
+const isLoop = (tmpl: Pt[]) => dist(tmpl[0], tmpl[tmpl.length - 1]) < 0.35 * pathLength(tmpl);
 
 /**
- * How a drawn stroke fits one template stroke. Tiny strokes (dakuten ticks)
- * skip the shape and length tests, since scaling them up mostly magnifies jitter.
+ * Shape difference at unit size. Open strokes are compared point by point,
+ * whichever way round fits better: direction doesn't matter, but a stroke
+ * turned sideways does. Loops are compared as point sets, so the starting
+ * point doesn't matter either.
  */
-export function fit(user: Pt[], tmpl: Pt[], tol: Tolerance): { fit: Fit; score: number } {
-  const m = compare(user, tmpl);
-  const short = isShort(tmpl);
-  if (!short && (m.lenRatio < tol.lenMin || m.lenRatio > tol.lenMax)) return { fit: 'none', score: Infinity };
-  const fwdOk = m.fwd < tol.pos && (short || m.shape < tol.shape);
-  const revOk = m.rev < tol.pos && (short || m.shapeRev < tol.shape);
-  if (isLoop(tmpl)) {
-    if (fwdOk || revOk) return { fit: 'ok', score: Math.min(m.fwd, m.rev) };
-  } else {
-    if (fwdOk && m.fwd <= m.rev) return { fit: 'ok', score: m.fwd };
-    if (revOk && m.rev < m.fwd) return { fit: 'direction', score: m.rev };
-  }
-  return { fit: 'none', score: Math.min(m.fwd, m.rev) };
+export function shapeDistance(user: Pt[], tmpl: Pt[]): number {
+  const u = normalizeShape(resample(user, 48));
+  const t = normalizeShape(resample(tmpl, 48));
+  if (isLoop(tmpl)) return chamfer(u, t);
+  const along = (a: Pt[]) => a.reduce((s, p, i) => s + dist(p, t[i]), 0) / a.length;
+  return Math.min(along(u), along([...u].reverse()));
 }
 
 /** Too small to be a deliberate stroke (a tap or a slip). */
 export const isTap = (user: Pt[]) => pathLength(user) < 2.5;
 
-export type StrokeVerdict =
-  | { kind: 'ok' }
-  | { kind: 'direction' }
-  | { kind: 'order'; stroke: number }
-  | { kind: 'miss' };
-
 /**
- * Guided / trace: judge one drawn stroke against the stroke that should come
- * next. `pending` lists template strokes not yet written (including expected).
+ * Guided / trace: which not-yet-written template stroke (index) the drawn
+ * stroke matches best, in any order or direction; null if none.
  */
-export function judgeStroke(user: Pt[], tmpl: Pt[][], expected: number, pending: number[], tol: Tolerance): StrokeVerdict {
-  const target = fit(user, tmpl[expected], tol);
-  if (target.fit === 'ok') return { kind: 'ok' };
+export function judgeStroke(user: Pt[], tmpl: Pt[][], pending: number[], tol: Tolerance): number | null {
   let best: { j: number; score: number } | null = null;
   for (const j of pending) {
-    if (j === expected) continue;
-    const f = fit(user, tmpl[j], tol);
-    if (f.fit === 'ok' && (!best || f.score < best.score)) best = { j, score: f.score };
+    const s = strokeFit(user, tmpl[j], tol);
+    if (s !== null && (!best || s < best.score)) best = { j, score: s };
   }
-  if (best && (target.fit === 'none' || best.score < target.score)) return { kind: 'order', stroke: best.j };
-  if (target.fit === 'direction') return { kind: 'direction' };
-  return { kind: 'miss' };
+  return best ? best.j : null;
 }
+
+// ── From memory: the whole kana ──
 
 function bbox(strokes: Pt[][]) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -227,80 +222,273 @@ export function alignTo(user: Pt[][], tmpl: Pt[][]): Pt[][] {
   return user.map((st) => st.map((p) => ({ x: (p.x - ucx) * s + tcx, y: (p.y - ucy) * s + tcy })));
 }
 
-export type RecallStatus = 'ok' | 'direction' | 'order' | 'shape' | 'missing';
+function nearestIdx(p: Pt, b: Pt[]): number {
+  let best = Infinity, bi = 0;
+  for (let i = 0; i < b.length; i++) {
+    const dx = p.x - b[i].x, dy = p.y - b[i].y;
+    const d = dx * dx + dy * dy;
+    if (d < best) {
+      best = d;
+      bi = i;
+    }
+  }
+  return bi;
+}
+
+/**
+ * Best-fit alignment: start from the bounding-box fit, then repeatedly pair
+ * points with their nearest neighbours (both ways) and solve for the
+ * translation and per-axis scale that best bring the pairs together. The
+ * total scale and stretch are limited, so a drawing can't be squashed onto
+ * one corner of a different kana.
+ */
+function bestFit(drawn: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6): Pt[][] {
+  const start = alignTo(drawn, tmplStrokes);
+  const base = start.flatMap((s) => densify(s, 3)); // points in bbox-aligned coordinates
+  let sx = 1, sy = 1, tx = 0, ty = 0;
+  const apply = (p: Pt) => ({ x: p.x * sx + tx, y: p.y * sy + ty });
+  for (let k = 0; k < iters; k++) {
+    const cur = base.map(apply);
+    // Pairs of (base point, template point).
+    const pa: Pt[] = [], pb: Pt[] = [];
+    cur.forEach((p, i) => {
+      pa.push(base[i]);
+      pb.push(tmplCloud[nearestIdx(p, tmplCloud)]);
+    });
+    for (const q of tmplCloud) {
+      pa.push(base[nearestIdx(q, cur)]);
+      pb.push(q);
+    }
+    const solve = (get: (p: Pt) => number) => {
+      let ma = 0, mb = 0;
+      for (let i = 0; i < pa.length; i++) {
+        ma += get(pa[i]);
+        mb += get(pb[i]);
+      }
+      ma /= pa.length;
+      mb /= pa.length;
+      let cov = 0, v = 0;
+      for (let i = 0; i < pa.length; i++) {
+        cov += (get(pa[i]) - ma) * (get(pb[i]) - mb);
+        v += (get(pa[i]) - ma) ** 2;
+      }
+      return { s: v > 1e-6 ? cov / v : 1, ma, mb };
+    };
+    const X = solve((p) => p.x), Y = solve((p) => p.y);
+    // Limit total scale to ±25% of the bounding-box fit and stretch to ±25%.
+    let nx = Math.min(Math.max(X.s, 0.8), 1.25), ny = Math.min(Math.max(Y.s, 0.8), 1.25);
+    const g = Math.sqrt(nx * ny);
+    const r = Math.min(Math.max(nx / ny, 0.8), 1.25);
+    nx = g * Math.sqrt(r);
+    ny = g / Math.sqrt(r);
+    sx = nx;
+    sy = ny;
+    tx = X.mb - sx * X.ma;
+    ty = Y.mb - sy * Y.ma;
+  }
+  return start.map((st) => st.map(apply));
+}
+
+function meanNearestTo(a: Pt[], b: Pt[]): number {
+  if (!a.length || !b.length) return Infinity;
+  let sum = 0;
+  for (const p of a) {
+    const q = b[nearestIdx(p, b)];
+    sum += Math.hypot(p.x - q.x, p.y - q.y);
+  }
+  return sum / a.length;
+}
+
+export type Mark = 'none' | 'dakuten' | 'handakuten';
+
+/** ゛ / ゜ / nothing, from the character itself. */
+export function markOf(char: string): Mark {
+  const m = [...char.normalize('NFD')][1];
+  return m === '\u3099' ? 'dakuten' : m === '\u309A' ? 'handakuten' : 'none';
+}
+const baseOf = (char: string) => [...char.normalize('NFD')][0];
+/** Kana sharing a base shape (は/ば/ぱ); へ and ヘ are drawn the same, so they share one. */
+const familyOf = (char: string) => (baseOf(char) === 'ヘ' ? 'へ' : baseOf(char));
+export const sameFamily = (a: string, b: string) => familyOf(a) === familyOf(b);
+
+interface Template {
+  char: string;
+  strokes: Pt[][];
+  cloud: Pt[];
+  /** Strokes without the ゛/゜ mark. */
+  base: Pt[][];
+  baseCloud: Pt[];
+  /** Where marks go for this kana's family (は/ば/ぱ), if it has one. */
+  markZone?: { minX: number; minY: number; maxX: number; maxY: number };
+}
+
+const templates = new Map<string, Template>();
+
+export function templateFor(char: string): Template {
+  let t = templates.get(char);
+  if (t) return t;
+  const strokes = glyphPoints(glyphFor(char)!);
+  const mark = markOf(char);
+  const base = strokes.slice(0, strokes.length - (mark === 'dakuten' ? 2 : mark === 'handakuten' ? 1 : 0));
+  // The mark zone: where this family's ゛/゜ strokes sit (union over siblings).
+  const family = Object.keys(GLYPHS).filter((c) => sameFamily(c, char) && markOf(c) !== 'none');
+  const markStrokes = family.flatMap((c) => {
+    const g = glyphPoints(glyphFor(c)!);
+    return g.slice(g.length - (markOf(c) === 'dakuten' ? 2 : 1));
+  });
+  t = {
+    char,
+    strokes,
+    cloud: strokes.flatMap((s) => densify(s, 3)),
+    base,
+    baseCloud: base.flatMap((s) => densify(s, 3)),
+    markZone: markStrokes.length ? bbox(markStrokes) : undefined,
+  };
+  templates.set(char, t);
+  return t;
+}
+
+export const RECALL = {
+  /** A target stroke counts as written if its points are on average this close to ink. */
+  cover: 7.5,
+  /** A drawn stroke counts as stray if it is on average this far from the target. */
+  extra: 9,
+  /** An unrelated kana must fit this much better than the target to overrule it. */
+  margin: 1.3,
+  /** Mark detection: how far outside the family's mark area a ゛/゜ may land. */
+  zonePad: 9,
+  /** Mark detection: largest a ゛ tick or ゜ circle may be. */
+  markMaxSize: 24,
+};
+
+/** Read the ゛/゜ in an aligned drawing; also returns which strokes were the mark. */
+function detectMark(strokes: Pt[][], zone: Template['markZone'], opts = RECALL): { mark: Mark; idx: number[] } {
+  if (!zone) return { mark: 'none', idx: [] };
+  const pad = opts.zonePad;
+  const idx: number[] = [];
+  let circle = false;
+  strokes.forEach((s, i) => {
+    const b = bbox([s]);
+    const cx = b.minX + b.w / 2, cy = b.minY + b.h / 2;
+    const inZone = cx >= zone.minX - pad && cx <= zone.maxX + pad && cy >= zone.minY - pad && cy <= zone.maxY + pad;
+    if (!inZone || Math.max(b.w, b.h) > opts.markMaxSize) return;
+    idx.push(i);
+    const len = pathLength(s);
+    const gap = dist(s[0], s[s.length - 1]);
+    const size = Math.max(b.w, b.h, 1e-6);
+    // A ゜ is a loop: it ends near where it started, or travels far around a small box.
+    if (len > 10 && (gap < 0.35 * len || len > 2.4 * size)) circle = true;
+  });
+  return { mark: idx.length === 0 ? 'none' : circle ? 'handakuten' : 'dakuten', idx };
+}
+
+export type RecallReason = 'ok' | 'empty' | 'mark' | 'missing' | 'extra' | 'lookalike';
 
 export interface RecallResult {
   correct: boolean;
-  expected: number;
-  got: number;
-  /** One status per stroke position: max(expected, got) entries. */
-  strokes: RecallStatus[];
-  aligned: Pt[][];
-  /** Another kana the drawing clearly resembles more than the target. */
+  reason: RecallReason;
+  /** The kana the drawing looks more like, if we can name one. */
   lookalike?: string;
+  /** The drawing as fitted onto the template (for display). */
+  aligned: Pt[][];
+  /** Template strokes (by index) that no ink covers. */
+  uncovered: number[];
 }
 
-/** How well a drawing matches a glyph stroke-for-stroke: lower is better. */
-function drawingScore(drawn: Pt[][], tmpl: Pt[][], tol: Tolerance): number {
-  if (drawn.length !== tmpl.length) return Infinity;
-  const aligned = alignTo(drawn, tmpl);
-  let total = 0;
-  for (let i = 0; i < tmpl.length; i++) {
-    const m = compare(aligned[i], tmpl[i]);
-    total += m.fwd / tol.pos + m.shape / tol.shape;
-  }
-  return total / tmpl.length;
+/** Raw measurements of a drawing against a target; judgeRecall applies thresholds. */
+export interface RecallMeasure {
+  aligned: Pt[][];
+  want: Mark;
+  mark: Mark;
+  /** Per base stroke of the target: mean distance from its points to the nearest ink. */
+  cover: number[];
+  /** Per drawn non-mark stroke: mean distance from its points to the target. */
+  stray: number[];
+  /** Chamfer distance to the target, and to the best-fitting unrelated kana. */
+  own: number;
+  rival?: { char: string; score: number };
 }
 
-export interface Rival {
-  char: string;
-  pts: Pt[][];
+/** How well a drawing fits kana `r` after best-fit alignment (chamfer distance; lower is better). */
+export function fitTo(user: Pt[][], r: string): number {
+  const rt = templateFor(r);
+  const al = bestFit(user.filter((s) => !isTap(s)), rt.cloud, rt.strokes);
+  return chamfer(al.flatMap((s) => densify(s, 3)), rt.cloud);
 }
 
-/** A rival must beat the target by this factor to overturn a pass. */
-const RIVAL_MARGIN = 0.8;
-
-/**
- * Recall: judge a whole drawing after the learner presses Check. When the
- * drawing passes, it is also scored against `rivals` (other kana with the same
- * stroke count); if one fits clearly better, the learner probably wrote that
- * kana instead (ね for ぬ), so the answer is marked wrong.
- */
-export function judgeRecall(user: Pt[][], tmpl: Pt[][], tol: Tolerance = TOLERANCE.recall, rivals: Rival[] = []): RecallResult {
+export function measureRecall(user: Pt[][], char: string, rivals: string[] = [], opts = RECALL): RecallMeasure | null {
   const drawn = user.filter((s) => !isTap(s));
-  const aligned = alignTo(drawn, tmpl);
-  const n = Math.max(aligned.length, tmpl.length);
-  const strokes: RecallStatus[] = [];
-  for (let i = 0; i < n; i++) {
-    if (i >= aligned.length) {
-      strokes.push('missing');
-      continue;
-    }
-    if (i >= tmpl.length) {
-      strokes.push('shape');
-      continue;
-    }
-    const f = fit(aligned[i], tmpl[i], tol);
-    if (f.fit === 'ok') strokes.push('ok');
-    else if (f.fit === 'direction') strokes.push('direction');
-    else if (tmpl.some((t, j) => j !== i && fit(aligned[i], t, tol).fit !== 'none')) strokes.push('order');
-    else strokes.push('shape');
-  }
-  let correct = aligned.length === tmpl.length && strokes.every((s) => s === 'ok');
-  let lookalike: string | undefined;
-  if (correct && rivals.length) {
-    const own = drawingScore(drawn, tmpl, tol);
-    let best = own * RIVAL_MARGIN;
-    for (const r of rivals) {
-      const sc = drawingScore(drawn, r.pts, tol);
+  if (!drawn.length) return null;
+  const t = templateFor(char);
+  const aligned = bestFit(drawn, t.cloud, t.strokes);
+  const cloudOf = (al: Pt[][]) => al.flatMap((s) => densify(s, 3));
+  const own = chamfer(cloudOf(aligned), t.cloud);
+
+  // Read the ゛/゜ from whichever family member (は/ば/ぱ) the drawing fits best:
+  // fitted onto an unmarked kana, a mark can get pushed away from where marks go.
+  let markFit = aligned;
+  if (t.markZone) {
+    let best = own;
+    for (const c of Object.keys(GLYPHS)) {
+      if (c === char || !sameFamily(c, char) || [...c].length !== 1) continue;
+      const ft = templateFor(c);
+      const al = bestFit(drawn, ft.cloud, ft.strokes);
+      const sc = chamfer(cloudOf(al), ft.cloud);
       if (sc < best) {
         best = sc;
-        lookalike = r.char;
+        markFit = al;
       }
     }
-    if (lookalike) correct = false;
   }
-  return { correct, expected: tmpl.length, got: aligned.length, strokes, aligned, lookalike };
+  const { mark, idx: markIdx } = detectMark(markFit, t.markZone, opts);
+
+  const body = aligned.filter((_, i) => !markIdx.includes(i));
+  const bodyCloud = body.flatMap((s) => densify(s, 2.5));
+  const cover = t.base.map((s) => meanNearestTo(densify(s, 2.5), bodyCloud));
+  const stray = body.filter((s) => pathLength(s) > 4).map((s) => meanNearestTo(densify(s, 2.5), t.baseCloud));
+
+  // The unrelated kana the drawing fits best.
+  let rival: RecallMeasure['rival'];
+  for (const r of rivals) {
+    if (sameFamily(r, char)) continue; // same family: the mark check decides
+    const score = fitTo(drawn, r);
+    if (!rival || score < rival.score) rival = { char: r, score };
+  }
+  return { aligned, want: markOf(char), mark, cover, stray, own, rival };
+}
+
+/** Apply the thresholds in `opts` to a measurement. */
+export function decideRecall(m: RecallMeasure | null, char: string, opts = RECALL): RecallResult {
+  if (!m) return { correct: false, reason: 'empty', aligned: [], uncovered: [] };
+  const fail = (reason: RecallReason, extra: Partial<RecallResult> = {}): RecallResult => ({
+    correct: false,
+    reason,
+    aligned: m.aligned,
+    uncovered: [],
+    ...extra,
+  });
+  // 1. Every stroke of the kana (apart from the mark) must be covered by ink.
+  const uncovered = m.cover.map((d, i) => (d > opts.cover ? i : -1)).filter((i) => i >= 0);
+  if (uncovered.length) return fail('missing', { uncovered });
+  // 2. The ゛/゜ must be the right kind, or absent.
+  if (m.mark !== m.want) {
+    const sibling = Object.keys(GLYPHS).find((c) => baseOf(c) === baseOf(char) && markOf(c) === m.mark && c.length === 1);
+    return fail('mark', { lookalike: sibling });
+  }
+  // 3. No stray strokes where the kana has none.
+  if (m.stray.some((d) => d > opts.extra)) return fail('extra');
+  // 4. No unrelated kana should fit clearly better.
+  if (m.rival && m.own > m.rival.score * opts.margin) return fail('lookalike', { lookalike: m.rival.char });
+  return { correct: true, reason: 'ok', aligned: m.aligned, uncovered: [] };
+}
+
+/**
+ * From memory: is the drawing recognisably `char`? Order, direction, starting
+ * point and stroke count are all ignored. `rivals` are the other kana it
+ * could be mistaken for (see rivals.ts).
+ */
+export function judgeRecall(user: Pt[][], char: string, rivals: string[] = [], opts = RECALL): RecallResult {
+  return decideRecall(measureRecall(user, char, rivals, opts), char, opts);
 }
 
 /** SVG path data for a drawn polyline. */

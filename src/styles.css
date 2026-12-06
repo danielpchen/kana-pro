@@ -401,6 +401,52 @@ kbd {
   gap: 10px;
   margin-top: 8px;
 }
+.install-card {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.install-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.install-row p {
+  flex: 1;
+  margin: 0;
+  color: var(--ink-2);
+}
+.install-icon {
+  font-size: 1.4rem;
+  color: var(--accent);
+}
+@media (max-width: 480px) {
+  .install-row {
+    flex-wrap: wrap;
+  }
+  .install-row .btn {
+    width: 100%;
+  }
+}
+.install-steps h3 {
+  margin-top: 12px;
+  /* Product names (iPhone, iPad) must keep their casing. */
+  text-transform: none;
+  letter-spacing: 0;
+}
+.install-steps ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.install-steps li {
+  margin: 4px 0;
+}
+.share-icon {
+  vertical-align: -3px;
+  color: var(--read);
+}
 .footer {
   margin-top: 32px;
   text-align: center;

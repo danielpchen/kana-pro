@@ -24,6 +24,23 @@ npm run strokes             # re-download KanjiVG stroke data → src/data/strok
 npx pwa-assets-generator    # PNG app icons from public/favicon.svg
 ```
 
+## Hosting
+
+The build is a static site with relative paths, so `dist/` works at a domain root or in a subfolder. Page links use `#` URLs, so the host needs no rewrite rules.
+
+**GitHub Pages** (set up in `.github/workflows/deploy.yml`):
+
+1. In the repo, go to Settings → Pages → Build and deployment → Source and choose **GitHub Actions**.
+2. Push to `main`. The workflow runs the tests, builds, and deploys to `https://<user>.github.io/<repo>/`.
+
+Any other static host also works (Cloudflare Pages, Netlify, Vercel): set the build command to `npm run build` and the output directory to `dist`. Installing as an app needs HTTPS, which all of these provide.
+
+**Installing:** the home screen shows an *Install app* card.
+
+- **Chrome/Edge (Android, desktop):** the card's button opens the browser's install dialog.
+- **iPhone/iPad:** the card shows the Share → *Add to Home Screen* steps, because iOS has no install prompt.
+- **Already installed, or unsupported browser:** the card is hidden.
+
 ## How handwriting checking works
 
 No general handwriting recognition is used. The app always knows which kana you were asked to write, so `src/lib/strokes.ts` compares each stroke you draw with the matching stroke from [KanjiVG](https://kanjivg.tagaini.net/):

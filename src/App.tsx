@@ -7,6 +7,7 @@ import { Learn } from './modes/Learn';
 import { Read } from './modes/Read';
 import { Write } from './modes/Write';
 import { Jp } from './components/Jp';
+import { InstallCard } from './components/InstallCard';
 
 type Route = 'home' | 'learn' | 'read' | 'write';
 const ROUTES: Route[] = ['home', 'learn', 'read', 'write'];
@@ -98,6 +99,7 @@ function Home() {
           </a>
         ))}
       </div>
+      <InstallCard />
       <footer className="footer">
         <p className="muted small">{t('home.storageNote')}</p>
         <button

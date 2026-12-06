@@ -18,6 +18,14 @@ export const ja: Record<Key, string> = {
   'home.credits': '筆順データ：KanjiVG © Ulrich Apel, CC BY-SA 3.0 · フォント：Klee One, SIL OFL',
   'home.storageNote': '学習記録はこのブラウザにだけ保存されます。',
 
+  'install.button': 'アプリをインストール',
+  'install.desc': 'インストールすると、全画面・オフラインで普通のアプリのように使えます。',
+  'install.iosTitle': 'iPhone・iPadにインストール',
+  'install.iosStep1': 'ブラウザのツールバーにある共有ボタンをタップします。',
+  'install.iosStep2': '下にスクロールして「ホーム画面に追加」を選びます。',
+  'install.iosStep3': 'ホーム画面から Kana Pro を開きます。',
+  'install.iosNote': 'インストールしたアプリの学習記録は、Safariとは別に保存されます。',
+
   'script.hira': 'ひらがな',
   'script.kata': 'カタカナ',
   'script.both': '両方',

@@ -16,6 +16,14 @@ export const en = {
   'home.credits': 'Stroke data: KanjiVG © Ulrich Apel, CC BY-SA 3.0 · Font: Klee One, SIL OFL',
   'home.storageNote': 'Progress is saved in this browser only.',
 
+  'install.button': 'Install app',
+  'install.desc': 'Install Kana Pro to use it full-screen and offline, like a regular app.',
+  'install.iosTitle': 'Install on iPhone or iPad',
+  'install.iosStep1': 'Tap the Share button in the browser toolbar.',
+  'install.iosStep2': 'Scroll down and choose “Add to Home Screen”.',
+  'install.iosStep3': 'Open Kana Pro from your home screen.',
+  'install.iosNote': 'The installed app keeps its own progress, separate from Safari.',
+
   'script.hira': 'Hiragana',
   'script.kata': 'Katakana',
   'script.both': 'Both',

@@ -2,7 +2,12 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// base './' makes every built path relative, so the same build works at a
+// domain root (https://example.com/) or in a subfolder
+// (https://user.github.io/kana-pro/). Routing uses #hashes, so no server
+// rewrites are needed either.
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     VitePWA({
@@ -15,7 +20,9 @@ export default defineConfig({
         theme_color: '#c2410c',
         background_color: '#fdf8f3',
         display: 'standalone',
-        start_url: '/',
+        id: './',
+        start_url: './',
+        scope: './',
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

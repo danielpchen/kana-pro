@@ -18,6 +18,14 @@ export const zhHant: Record<Key, string> = {
   'home.credits': '筆順資料：KanjiVG © Ulrich Apel, CC BY-SA 3.0 · 字型：Klee One, SIL OFL',
   'home.storageNote': '學習紀錄只儲存在這個瀏覽器中。',
 
+  'install.button': '安裝 App',
+  'install.desc': '安裝 Kana Pro 後，可像一般 App 一樣全螢幕、離線使用。',
+  'install.iosTitle': '安裝到 iPhone 或 iPad',
+  'install.iosStep1': '點選瀏覽器工具列中的「分享」按鈕。',
+  'install.iosStep2': '向下捲動並選擇「加入主畫面」。',
+  'install.iosStep3': '從主畫面開啟 Kana Pro。',
+  'install.iosNote': '已安裝的 App 會另外保存學習紀錄，與 Safari 分開。',
+
   'script.hira': '平假名',
   'script.kata': '片假名',
   'script.both': '兩者',

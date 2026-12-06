@@ -17,6 +17,7 @@ import {
 } from './strokes';
 import { rivalsFor } from './rivals';
 import { rng, scrawl, type Messiness } from './handwriting.fixtures';
+import { USER_SAMPLES } from './user-samples.fixtures';
 
 /** Characters the Write mode asks for (no standalone small kana). */
 const WRITABLE = ITEMS.filter(isWritable).map((i) => i.char);
@@ -237,4 +238,11 @@ describe('from memory: is it recognisable?', () => {
         expect(r.correct, `${c} mark moved ${dx},${dy}: ${r.reason}`).toBe(true);
       }
   }, 120_000);
+
+  it('accepts real writing that was once wrongly rejected', () => {
+    for (const { char, strokes } of USER_SAMPLES) {
+      const r = judgeRecall(strokes, char, rivalsFor(char));
+      expect(r.correct, `${char}: ${r.reason}`).toBe(true);
+    }
+  });
 });

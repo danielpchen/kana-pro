@@ -257,8 +257,9 @@ function bestFit(drawn: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6)
 const FIT_KEEP = 0.9;
 const FIT_SCALE = 1.25;
 
-function bestFitWith(drawn: Pt[][], also: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6) {
-  const box = boxTransform(drawn, tmplStrokes);
+function bestFitWith(drawn: Pt[][], also: Pt[][], tmplCloud: Pt[], tmplStrokes: Pt[][], iters = 6, from?: (p: Pt) => Pt) {
+  // Start from the bounding-box fit, or from a given placement (scale and stretch limits are relative to it).
+  const box = from ?? boxTransform(drawn, tmplStrokes);
   const start = drawn.map((st) => st.map(box));
   const base = start.flatMap((s) => densify(s, 3)); // points in bbox-aligned coordinates
   let sx = 1, sy = 1, tx = 0, ty = 0;
@@ -306,7 +307,8 @@ function bestFitWith(drawn: Pt[][], also: Pt[][], tmplCloud: Pt[], tmplStrokes: 
     tx = X.mb - sx * X.ma;
     ty = Y.mb - sy * Y.ma;
   }
-  return { fit: start.map((st) => st.map(apply)), also: also.map((st) => st.map((p) => apply(box(p)))) };
+  const map = (p: Pt) => apply(box(p));
+  return { fit: drawn.map((st) => st.map(map)), also: also.map((st) => st.map(map)), map };
 }
 
 function meanNearestTo(a: Pt[], b: Pt[]): number {
@@ -402,6 +404,12 @@ export const RECALL = {
   cover: 7.5,
   /** Coverage: how far each model stroke may slide toward the ink first, since strokes drift independently. */
   coverShift: 6,
+  /** …or be matched by a drawn stroke of the same shape (this close, after centring both) whose centre is within matchRadius. */
+  matchShape: 5,
+  matchRadius: 18,
+  /** A stroke drifted further than matchRadius (up to matchFar) still counts if its shape is this close: a near-copy rarely belongs elsewhere. */
+  matchFar: 26,
+  matchFarShape: 2.5,
   /** Short strokes (dots, ticks) drift more in quick writing: their allowance grows by up to this factor. */
   shortBonus: 1,
   /** Strokes shorter than this get the bonus, in proportion. */
@@ -412,12 +420,10 @@ export const RECALL = {
   margin: 1.4,
   /** Mark detection: how far outside the family's mark area a ゛/゜ may land. */
   zonePad: 15,
-  /** Mark detection: largest a ゜ circle may be… */
-  markMaxSize: 32,
-  /** …and a ゛ tick. */
-  tickMaxSize: 20,
-  /** A stroke is part of the kana, not its mark, if leaving it out worsens a base stroke's coverage by more than this. */
-  markApart: 2,
+  /** Mark detection: largest a ゛ tick or ゜ circle may be (people write them big). */
+  markMaxSize: 34,
+  /** A ゛/゜ stroke must be on average at least this far from the kana's own strokes. */
+  markApart: 4,
 };
 
 /** ゛ ticks or a ゜ loop, from the strokes taken to be the mark ('none' if they are neither). */
@@ -441,7 +447,49 @@ function markKind(strokes: Pt[][]): Mark {
 /** Per base stroke of `t`: mean distance from its points to the ink, after sliding toward it. */
 function coverage(t: Template, body: Pt[][], opts = RECALL): number[] {
   const ink = body.flatMap((s) => densify(s, 2.5));
-  return t.base.map((s) => meanNearestTo(slideToward(densify(s, 2.5), ink, opts.coverShift), ink));
+  const near = t.base.map((s) => meanNearestTo(slideToward(densify(s, 2.5), ink, opts.coverShift), ink));
+  // A model stroke also counts as written if one of the drawn strokes, not used for
+  // another model stroke, has its shape and is roughly where it goes (か's third stroke
+  // written lower or closer in). A forgotten stroke has no such partner.
+  const match = matchStrokes(t.base, body, opts);
+  return near.map((d, i) => Math.min(d, match[i]));
+}
+
+/** One-to-one pairing of model strokes with drawn strokes of similar shape nearby; the shape difference per model stroke (Infinity if unpaired). */
+function matchStrokes(model: Pt[][], drawn: Pt[][], opts = RECALL): number[] {
+  const centre = (s: Pt[]) => {
+    const c = s.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y }), { x: 0, y: 0 });
+    return { x: c.x / s.length, y: c.y / s.length };
+  };
+  const shift = (s: Pt[], c: Pt) => s.map((p) => ({ x: p.x - c.x, y: p.y - c.y }));
+  const m = model.map((s) => ({ pts: densify(s, 2.5), c: centre(s), len: pathLength(s) }));
+  const d = drawn.map((s) => ({ pts: densify(s, 2.5), c: centre(s), len: pathLength(s) }));
+  const cand: { i: number; j: number; cost: number; far: number }[] = [];
+  m.forEach((a, i) =>
+    d.forEach((b, j) => {
+      const far = dist(a.c, b.c);
+      if (far > opts.matchFar) return;
+      const ratio = b.len / Math.max(a.len, 1e-6);
+      if (ratio < 0.5 || ratio > 2) return;
+      const cost = chamfer(shift(a.pts, a.c), shift(b.pts, b.c));
+      if (cost <= opts.matchShape) cand.push({ i, j, cost, far });
+    }),
+  );
+  // A drawn stroke's home: the nearest model stroke it resembles. It may stand in
+  // for a model stroke further away than matchRadius only if that is its home and
+  // the likeness is close, so one of two parallel bars (キ) can't cover for both.
+  const home = new Map<number, { i: number; far: number }>();
+  for (const c of cand) if (!home.has(c.j) || c.far < home.get(c.j)!.far) home.set(c.j, c);
+  const pairs = cand.filter((c) => c.far <= opts.matchRadius || (home.get(c.j)!.i === c.i && c.cost <= opts.matchFarShape));
+  pairs.sort((a, b) => a.cost - b.cost);
+  const out = model.map(() => Infinity);
+  const usedJ = new Set<number>();
+  for (const p of pairs) {
+    if (out[p.i] !== Infinity || usedJ.has(p.j)) continue;
+    out[p.i] = p.cost;
+    usedJ.add(p.j);
+  }
+  return out;
 }
 const coverLimit = (len: number, opts = RECALL) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
 
@@ -465,15 +513,14 @@ function readMark(drawn: Pt[][], t: Template, opts = RECALL): { body: Pt[][]; ma
     .map((c) => c.i);
   const cloudOf = (al: Pt[][]) => al.flatMap((s) => densify(s, 3));
   const baseLen = t.base.map((s) => pathLength(s));
-  // The whole drawing fitted onto the kana a mark kind would make (が for ticks), where marks have their place.
-  const wholes = new Map<Mark, { m: Template; fit: Pt[][]; cover: number[] }>();
-  const wholeFor = (mark: Mark) => {
-    if (!wholes.has(mark)) {
+  // Where the whole drawing lands on the kana a mark kind would make (が for ticks).
+  const placements = new Map<Mark, (p: Pt) => Pt>();
+  const placementFor = (mark: Mark) => {
+    if (!placements.has(mark)) {
       const m = templateFor(t.family[mark] ?? t.family.dakuten ?? t.family.handakuten!);
-      const fit = bestFit(drawn, m.cloud, m.strokes);
-      wholes.set(mark, { m, fit, cover: coverage(m, fit, opts) });
+      placements.set(mark, bestFitWith(drawn, [], m.cloud, m.strokes).map);
     }
-    return wholes.get(mark)!;
+    return placements.get(mark)!;
   };
   type Reading = { body: Pt[][]; mark: Mark; bodyScore: number; n: number; complete: boolean };
   let best: Reading | null = null;
@@ -487,22 +534,22 @@ function readMark(drawn: Pt[][], t: Template, opts = RECALL): { body: Pt[][]; ma
     if (!rest.length) continue;
     const mark = markKind(marks);
     if (chosen.length && mark === 'none') continue; // a lone tick or dot is part of the kana, or stray
-    const { fit, also } = bestFitWith(rest, marks, t.baseCloud, t.base);
+    // Fit the rest onto the base, starting from where the whole drawing landed: a mark
+    // written far out can't squash the kana, and an incomplete kana isn't stretched to fill
+    // the gap of a forgotten stroke.
+    const { fit, also } = bestFitWith(rest, marks, t.baseCloud, t.base, 6, placementFor(mark));
     const pad = opts.zonePad;
     const placed = also.every((s) => {
       const b = bbox([s]);
       const cx = b.minX + b.w / 2, cy = b.minY + b.h / 2;
-      return cx >= zone.minX - pad && cy <= zone.maxY + pad && cx <= VIEW + 40 && cy >= -40 && Math.max(b.w, b.h) <= (mark === 'handakuten' ? opts.markMaxSize : opts.tickMaxSize);
+      return cx >= zone.minX - pad && cy <= zone.maxY + pad && cx <= VIEW + 40 && cy >= -40 && Math.max(b.w, b.h) <= opts.markMaxSize;
     });
     if (!placed) continue;
-    // The rest is a complete kana, and the chosen strokes weren't part of it: with the
-    // whole drawing fitted, leaving them out uncovers nothing (a mark sits apart).
-    const w = chosen.length ? wholeFor(mark) : null;
-    const apart = !w || coverage(w.m, w.fit.filter((_, i) => !chosen.includes(i)), opts).every((d, i) => d <= w.cover[i] + opts.markApart);
+    // A mark sits apart from the kana's own strokes (か's third stroke or ぶ's dots don't),
+    // and the rest is a complete kana without it.
+    const apart = also.every((s) => meanNearestTo(densify(s, 2.5), t.baseCloud) >= opts.markApart);
     const complete = apart && coverage(t, fit, opts).every((d, i) => d <= coverLimit(baseLen[i], opts));
-    // Judge the kana in the whole-drawing frame: refitting just the rest would stretch an
-    // incomplete kana over the gap and hide a forgotten stroke.
-    const body = (w ?? wholeFor('none')).fit.filter((_, i) => !chosen.includes(i));
+    const body = fit;
     const r: Reading = { body, mark, bodyScore: chamfer(cloudOf(fit), t.baseCloud), n: chosen.length, complete };
     if (better(r, best)) best = r;
   }

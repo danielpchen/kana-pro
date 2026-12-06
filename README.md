@@ -57,7 +57,7 @@ The main measure is the *chamfer distance*: for each point of one shape, the dis
 
 1. **Fit**: the drawing is scaled and moved onto the model, with a little stretch allowed. The fit ignores the worst-matching 10% of points, so a stroke drawn short or a mark placed far out doesn't drag the rest.
 2. **゛/゜**: for kana with voiced forms, each choice of small strokes is tried as the mark. Two ticks (or one zigzag) make a ゛, and one loop makes a ゜. The chosen strokes must sit up and to the right of the kana, anywhere from where marks usually go to well beyond. Without them, the rest must still be a complete kana, so か's third stroke or ぶ's dots are never taken for a mark. The mark must match the kana asked for: ば for ぱ, or a missing ゛, is wrong.
-3. **Coverage**: every model stroke must have ink near it. Each stroke may first slide a few units toward the ink, since strokes drift independently, and dots and ticks get a larger allowance.
+3. **Coverage**: every model stroke must have ink near it. Each stroke may first slide a few units toward the ink, since strokes drift independently, and dots and ticks get a larger allowance. A model stroke also counts as written if a drawn stroke of the same shape and length lies nearby, even when it sits lower or further in than the model's. Each drawn stroke can stand in for only one model stroke. A drawn stroke placed further off counts only for the nearest model stroke it resembles, and only if the shapes are very close, so one bar of キ can't stand in for both.
 4. **Stray ink**: no stroke may be far from the model.
 5. **Lookalikes**: the drawing is also fitted onto the kana it could realistically be mistaken for. These are the others in the same script (ね for ぬ) and the same sound in the other script (オ for お). A rival counts only if the drawing reads consistently as it, ゛/゜ included. If one fits clearly better, the answer is wrong. へ and ヘ are drawn the same, so either is accepted for the other.
 
@@ -71,9 +71,11 @@ The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`han
 - **A forgotten stroke:** caught in 111 of 115 cases.
 - **Wrong kana:** 4 of 10,218 realistic pairs accepted as each other.
 
+- **Real writing:** drawings traced from users' screenshots that were once wrongly rejected (`user-samples.fixtures.ts`) are all accepted.
+
 When a drawing is rejected, the app doesn't guess at the reason; it shows the model to compare with.
 
-Real handwriting may need further tuning.
+Real handwriting may need further tuning. To add a case, trace the screenshot's strokes into `user-samples.fixtures.ts`.
 
 ## Project layout
 

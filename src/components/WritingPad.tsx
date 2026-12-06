@@ -232,19 +232,22 @@ export function WritingPad({ char, level, onComplete }: Props) {
       <div className="pad-actions">
         {level === 'recall' && !finished && (
           <>
-            <button className="btn" onClick={() => setDrawn((d) => d.slice(0, -1))} disabled={!drawn.length}>
-              {t('write.undo')}
-            </button>
-            <button className="btn" onClick={() => setDrawn([])} disabled={!drawn.length}>
-              {t('write.clear')}
-            </button>
-            <button className="btn btn-primary" onClick={check} disabled={!drawn.length}>
+            <div className="pad-edit">
+              <button className="btn" onClick={() => setDrawn((d) => d.slice(0, -1))} disabled={!drawn.length}>
+                {t('write.undo')}
+              </button>
+              <button className="btn" onClick={() => setDrawn([])} disabled={!drawn.length}>
+                {t('write.clear')}
+              </button>
+            </div>
+            <button className="btn btn-primary pad-check" onClick={check} disabled={!drawn.length}>
               {t('write.check')}
             </button>
           </>
         )}
         {!finished && (
-          <button className="btn btn-quiet" onClick={giveUp}>
+          // Kept small and well apart from Check so a thumb aiming for Check can't hit it.
+          <button className="pad-giveup" onClick={giveUp}>
             {t('write.giveUp')}
           </button>
         )}

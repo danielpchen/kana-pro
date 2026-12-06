@@ -7,7 +7,7 @@ export type Lang = 'en' | 'zh-Hant';
 export type { Key };
 
 export const LANGS: { id: Lang; label: string }[] = [
-  { id: 'zh-Hant', label: '繁中' },
+  { id: 'zh-Hant', label: '繁體中文' },
   { id: 'en', label: 'English' },
 ];
 

@@ -9,7 +9,8 @@ import { DEFAULT_ROWS, Field, scriptsOf, SessionSetup, type BaseSettings } from 
 import { ProgressBar, Summary } from '../components/Summary';
 import { WritingPad, type PadResult, type WriteLevel } from '../components/WritingPad';
 
-const LEVELS: WriteLevel[] = ['trace', 'guided', 'recall'];
+/** Trace lives in Learn; Write offers only these. */
+const LEVELS = ['guided', 'recall'] as const;
 
 interface WriteSettings extends BaseSettings {
   level: WriteLevel;
@@ -19,6 +20,8 @@ export function Write() {
   const { t } = useI18n();
   const [settings, update] = usePersistent<WriteSettings>('write', { script: 'hira', rows: DEFAULT_ROWS, length: 10, level: 'guided' });
   const [session, setSession] = useState<{ chars: string[]; id: number } | null>(null);
+  // Settings saved before Trace was removed from Write.
+  const level: WriteLevel = settings.level === 'trace' ? 'guided' : settings.level;
 
   const pool = useMemo(
     () => itemsFor(settings.rows, scriptsOf(settings.script)).filter(isWritable),
@@ -30,7 +33,7 @@ export function Write() {
 
   if (session) {
     return (
-      <WriteSession key={session.id} chars={session.chars} level={settings.level} onRestart={start} onExit={() => setSession(null)} />
+      <WriteSession key={session.id} chars={session.chars} level={level} onRestart={start} onExit={() => setSession(null)} />
     );
   }
 
@@ -51,8 +54,8 @@ export function Write() {
         <Field label={t('setup.level')}>
           <div className="options-list">
             {LEVELS.map((l) => (
-              <label key={l} className={`option ${settings.level === l ? 'on' : ''}`}>
-                <input type="radio" name="level" checked={settings.level === l} onChange={() => update({ level: l })} />
+              <label key={l} className={`option ${level === l ? 'on' : ''}`}>
+                <input type="radio" name="level" checked={level === l} onChange={() => update({ level: l })} />
                 <span>
                   <strong>{t(`write.level.${l}`)}</strong>
                   <span className="muted small option-desc">{t(`write.level.${l}.desc`)}</span>
@@ -103,7 +106,7 @@ function WriteSession({
         level={level}
         onResult={(r) => {
           // Tracing is practice: it shouldn't count as knowing the kana.
-          if (s.isFirstTry && level !== 'trace') grade('write', s.current, r.correct);
+          if (s.isFirstTry) grade('write', s.current, r.correct);
           return s.answer(r.correct);
         }}
         onNext={s.next}

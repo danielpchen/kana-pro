@@ -7,6 +7,7 @@ import {
   glyphPoints,
   judgeRecall,
   judgeStroke,
+  markOf,
   measureRecall,
   pathLength,
   samplePath,
@@ -121,6 +122,44 @@ describe('from memory: is it recognisable?', () => {
       return !judgeRecall(scrawl(c, rand, { amt: 0.6, place }), c, rivalsFor(c)).correct;
     });
     expect(rejected).toEqual([]);
+  }, 120_000);
+
+  it('accepts small, off-centre writing (finger wobble is larger relative to a small kana)', () => {
+    const rand = rng(4);
+    const rejected = WRITABLE.filter((c) => {
+      const k = 0.35 + rand() * 0.35;
+      const place = { k, dx: (rand() - 0.5) * 109 * (1 - k), dy: (rand() - 0.5) * 109 * (1 - k) };
+      return !judgeRecall(scrawl(c, rand, { ...CAREFUL, amt: 1 / Math.sqrt(k), place }), c, rivalsFor(c)).correct;
+    });
+    console.log(`small writing rejected: ${rejected.join(' ')}`);
+    expect(rejected.length / WRITABLE.length).toBeLessThan(0.05);
+  }, 120_000);
+
+  it('accepts a ゛ written as two quick dots', () => {
+    const rand = rng(9);
+    for (const c of [...'がばだぐゲズ']) {
+      const strokes = scrawl(c, rand, { amt: 0.5 });
+      const ticks = strokes.splice(-2, 2);
+      const dots = ticks.map((t) => [t[Math.floor(t.length / 2)]]);
+      const r = judgeRecall([...strokes, ...dots], c, rivalsFor(c));
+      expect(r.correct, `${c}: ${r.reason}`).toBe(true);
+    }
+  });
+
+  it('notices a forgotten stroke', () => {
+    const rand = rng(78);
+    const accepted: string[] = [];
+    let n = 0;
+    for (const c of WRITABLE) {
+      const nBase = glyphFor(c)!.strokes.length - { none: 0, dakuten: 2, handakuten: 1 }[markOf(c)];
+      if (nBase < 2) continue;
+      const full = scrawl(c, rand, { amt: 0.8 });
+      const drop = Math.floor(rand() * nBase);
+      n++;
+      if (judgeRecall(full.filter((_, i) => i !== drop), c, rivalsFor(c)).correct) accepted.push(c);
+    }
+    console.log(`forgotten stroke accepted: ${accepted.length}/${n} ${accepted.join('')}`);
+    expect(accepted.length / n).toBeLessThan(0.05);
   }, 120_000);
 
   it('accepts a ゜ drawn either way round', () => {

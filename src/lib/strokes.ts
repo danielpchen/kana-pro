@@ -299,6 +299,28 @@ function meanNearestTo(a: Pt[], b: Pt[]): number {
   return sum / a.length;
 }
 
+/** Move a stroke (as a whole) up to `max` units toward the nearest ink. */
+function slideToward(pts: Pt[], ink: Pt[], max: number): Pt[] {
+  if (max <= 0 || !ink.length) return pts;
+  let dx = 0, dy = 0;
+  for (let k = 0; k < 3; k++) {
+    let sx = 0, sy = 0;
+    for (const p of pts) {
+      const q = ink[nearestIdx({ x: p.x + dx, y: p.y + dy }, ink)];
+      sx += q.x - (p.x + dx);
+      sy += q.y - (p.y + dy);
+    }
+    dx += sx / pts.length;
+    dy += sy / pts.length;
+    const d = Math.hypot(dx, dy);
+    if (d > max) {
+      dx *= max / d;
+      dy *= max / d;
+    }
+  }
+  return pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+}
+
 export type Mark = 'none' | 'dakuten' | 'handakuten';
 
 /** ゛ / ゜ / nothing, from the character itself. */
@@ -351,8 +373,14 @@ export function templateFor(char: string): Template {
 export const RECALL = {
   /** A target stroke counts as written if its points are on average this close to ink. */
   cover: 7.5,
+  /** Coverage: how far each model stroke may slide toward the ink first, since strokes drift independently. */
+  coverShift: 6,
+  /** Short strokes (dots, ticks) drift more in quick writing: their allowance grows by up to this factor. */
+  shortBonus: 1,
+  /** Strokes shorter than this get the bonus, in proportion. */
+  shortLen: 30,
   /** A drawn stroke counts as stray if it is on average this far from the target. */
-  extra: 9,
+  extra: 11,
   /** An unrelated kana must fit this much better than the target to overrule it. */
   margin: 1.3,
   /** Mark detection: how far outside the family's mark area a ゛/゜ may land. */
@@ -362,7 +390,8 @@ export const RECALL = {
 };
 
 /** Read the ゛/゜ in an aligned drawing; also returns which strokes were the mark. */
-function detectMark(strokes: Pt[][], zone: Template['markZone'], opts = RECALL): { mark: Mark; idx: number[] } {
+function detectMark(strokes: Pt[][], t: Template, opts = RECALL): { mark: Mark; idx: number[] } {
+  const zone = t.markZone;
   if (!zone) return { mark: 'none', idx: [] };
   const pad = opts.zonePad;
   const idx: number[] = [];
@@ -402,6 +431,8 @@ export interface RecallMeasure {
   mark: Mark;
   /** Per base stroke of the target: mean distance from its points to the nearest ink. */
   cover: number[];
+  /** Length of each base stroke of the target. */
+  baseLen: number[];
   /** Per drawn non-mark stroke: mean distance from its points to the target. */
   stray: number[];
   /** Chamfer distance to the target, and to the best-fitting unrelated kana. */
@@ -412,12 +443,12 @@ export interface RecallMeasure {
 /** How well a drawing fits kana `r` after best-fit alignment (chamfer distance; lower is better). */
 export function fitTo(user: Pt[][], r: string): number {
   const rt = templateFor(r);
-  const al = bestFit(user.filter((s) => !isTap(s)), rt.cloud, rt.strokes);
+  const al = bestFit(user.filter((s) => s.length > 0), rt.cloud, rt.strokes);
   return chamfer(al.flatMap((s) => densify(s, 3)), rt.cloud);
 }
 
 export function measureRecall(user: Pt[][], char: string, rivals: string[] = [], opts = RECALL): RecallMeasure | null {
-  const drawn = user.filter((s) => !isTap(s));
+  const drawn = user.filter((s) => s.length > 0);
   if (!drawn.length) return null;
   const t = templateFor(char);
   const aligned = bestFit(drawn, t.cloud, t.strokes);
@@ -440,11 +471,11 @@ export function measureRecall(user: Pt[][], char: string, rivals: string[] = [],
       }
     }
   }
-  const { mark, idx: markIdx } = detectMark(markFit, t.markZone, opts);
+  const { mark, idx: markIdx } = detectMark(markFit, t, opts);
 
   const body = aligned.filter((_, i) => !markIdx.includes(i));
-  const bodyCloud = body.flatMap((s) => densify(s, 2.5));
-  const cover = t.base.map((s) => meanNearestTo(densify(s, 2.5), bodyCloud));
+  const ink = body.flatMap((s) => densify(s, 2.5));
+  const cover = t.base.map((s) => meanNearestTo(slideToward(densify(s, 2.5), ink, opts.coverShift), ink));
   const stray = body.filter((s) => pathLength(s) > 4).map((s) => meanNearestTo(densify(s, 2.5), t.baseCloud));
 
   // The unrelated kana the drawing fits best.
@@ -454,7 +485,7 @@ export function measureRecall(user: Pt[][], char: string, rivals: string[] = [],
     const score = fitTo(drawn, r);
     if (!rival || score < rival.score) rival = { char: r, score };
   }
-  return { aligned, want: markOf(char), mark, cover, stray, own, rival };
+  return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival };
 }
 
 /** Apply the thresholds in `opts` to a measurement. */
@@ -468,7 +499,8 @@ export function decideRecall(m: RecallMeasure | null, char: string, opts = RECAL
     ...extra,
   });
   // 1. Every stroke of the kana (apart from the mark) must be covered by ink.
-  const uncovered = m.cover.map((d, i) => (d > opts.cover ? i : -1)).filter((i) => i >= 0);
+  const limit = (len: number) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
+  const uncovered = m.cover.map((d, i) => (d > limit(m.baseLen[i]) ? i : -1)).filter((i) => i >= 0);
   if (uncovered.length) return fail('missing', { uncovered });
   // 2. The ゛/゜ must be the right kind, or absent.
   if (m.mark !== m.want) {
@@ -494,5 +526,6 @@ export function judgeRecall(user: Pt[][], char: string, rivals: string[] = [], o
 /** SVG path data for a drawn polyline. */
 export function toPathD(pts: Pt[]): string {
   if (!pts.length) return '';
+  if (pts.length === 1) pts = [pts[0], pts[0]]; // a tap: a zero-length line still draws a round dot
   return pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('');
 }

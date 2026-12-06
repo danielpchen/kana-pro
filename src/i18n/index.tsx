@@ -1,19 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { en, type Key } from './en';
-import { ja } from './ja';
 import { zhHant } from './zhHant';
 import { load, save } from '../lib/storage';
 
-export type Lang = 'en' | 'ja' | 'zh-Hant';
+export type Lang = 'en' | 'zh-Hant';
 export type { Key };
 
 export const LANGS: { id: Lang; label: string }[] = [
   { id: 'zh-Hant', label: '繁中' },
-  { id: 'en', label: 'EN' },
-  { id: 'ja', label: '日本語' },
+  { id: 'en', label: 'English' },
 ];
 
-const DICTS: Record<Lang, Record<Key, string>> = { en, ja, 'zh-Hant': zhHant };
+const DICTS: Record<Lang, Record<Key, string>> = { en, 'zh-Hant': zhHant };
 
 export type Vars = Record<string, string | number>;
 export type T = (key: Key, vars?: Vars) => string;
@@ -26,7 +24,6 @@ export function translate(lang: Lang, key: Key, vars?: Vars): string {
 export function detectLang(languages: readonly string[]): Lang {
   for (const l of languages) {
     const lower = l.toLowerCase();
-    if (lower.startsWith('ja')) return 'ja';
     if (lower.startsWith('zh')) return 'zh-Hant';
     if (lower.startsWith('en')) return 'en';
   }

@@ -72,7 +72,8 @@ export function pickSession(mode: SrsMode, chars: string[], n: number, now = Dat
     return { c, key: due * 100 + (r?.box ?? 0) + rand() };
   });
   scored.sort((a, b) => a.key - b.key);
-  return shuffle(scored.slice(0, n).map((s) => s.c), rand);
+  // n <= 0: every character in the pool.
+  return shuffle((n > 0 ? scored.slice(0, n) : scored).map((s) => s.c), rand);
 }
 
 export function shuffle<T>(arr: T[], rand = Math.random): T[] {

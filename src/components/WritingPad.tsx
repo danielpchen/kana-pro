@@ -107,7 +107,8 @@ export function WritingPad({ char, level, onComplete }: Props) {
     const pts = drawing.current;
     drawing.current = null;
     setCurrent(null);
-    if (!pts || isTap(pts)) return;
+    if (!pts?.length) return;
+    // A quick dot is a stroke too (゛ ticks, the dot of う), especially when writing small.
     if (level === 'recall') {
       setDrawn((d) => [...d, pts]);
       return;
@@ -117,6 +118,7 @@ export function WritingPad({ char, level, onComplete }: Props) {
 
   function judgeLive(pts: Pt[]) {
     const j = judgeStroke(pts, tmpl, pending, TOLERANCE[level === 'trace' ? 'trace' : 'guided']);
+    if (j === null && isTap(pts)) return; // a stray touch, not an attempt
     if (j !== null) {
       const nowDone = [...done, j];
       setDone(nowDone);
@@ -145,28 +147,12 @@ export function WritingPad({ char, level, onComplete }: Props) {
     } else setFeedback({ tone: 'bad', text: t('write.fb.miss') });
   }
 
-  function recallMessage(r: RecallResult): string {
-    switch (r.reason) {
-      case 'ok':
-        return t('write.recall.ok', { c: char });
-      case 'mark':
-        return r.lookalike ? t('write.recall.mark', { c: r.lookalike }) : t('write.recall.markOnly');
-      case 'missing':
-        return t('write.recall.missing');
-      case 'extra':
-        return t('write.recall.extra');
-      case 'lookalike':
-        return r.lookalike ? t('write.recall.lookalike', { c: r.lookalike }) : t('write.recall.unclear');
-      default:
-        return t('write.recall.unclear');
-    }
-  }
-
   function check() {
     const r = judgeRecall(drawn, char, rivalsFor(char));
     setRecall(r);
     setShowModel(true);
-    setFeedback({ tone: r.correct ? 'good' : 'bad', text: recallMessage(r) });
+    // No guess at what went wrong: the model below shows how it should look.
+    setFeedback(r.correct ? { tone: 'good', text: t('write.recall.ok', { c: char }) } : { tone: 'bad', text: t('write.recall.wrong') });
     finish({ correct: r.correct, mistakes: r.correct ? 0 : 1, gaveUp: false });
   }
 
@@ -189,9 +175,7 @@ export function WritingPad({ char, level, onComplete }: Props) {
     setFeedback({ tone: 'info', text: level === 'recall' ? '' : t('write.fb.start') });
   }
 
-  // After a recall check, the drawing is shown fitted onto a faint model, with
-  // any part of the kana it doesn't cover dashed.
-  const showGhost = level === 'trace' || !!recall;
+  const showGhost = level === 'trace';
   const nextHint = level === 'trace' && !finished && next < total ? next : null;
 
   return (
@@ -209,7 +193,6 @@ export function WritingPad({ char, level, onComplete }: Props) {
       >
         <GridLines />
         {showGhost && glyph.strokes.map((d, i) => <path key={`g${i}`} d={d} className="stroke-ghost" />)}
-        {recall?.uncovered.map((i) => <path key={`m${i}`} d={glyph.strokes[i]} className="stroke-missing" />)}
         {nextHint !== null && (
           <>
             <path d={glyph.strokes[nextHint]} className="stroke-next" />
@@ -226,7 +209,7 @@ export function WritingPad({ char, level, onComplete }: Props) {
           </g>
         )}
         {level === 'recall' &&
-          (recall?.aligned.length ? recall.aligned : drawn).map((s, i) => (
+          drawn.map((s, i) => (
             <path key={`u${i}`} d={toPathD(s)} className={`stroke-user ${recall ? (recall.correct ? 'st-ok' : 'st-bad') : ''}`} />
           ))}
         {level !== 'recall' && finished?.gaveUp && glyph.strokes.map((d, i) => <path key={`a${i}`} d={d} className="stroke-ink" />)}

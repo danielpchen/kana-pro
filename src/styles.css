@@ -655,7 +655,6 @@ kbd {
 .stroke-next,
 .stroke-hint,
 .stroke-user,
-.stroke-missing,
 .stroke-wrong {
   fill: none;
   stroke-linecap: round;
@@ -995,12 +994,6 @@ kbd {
 }
 .stroke-user.st-bad {
   stroke: var(--bad);
-}
-.stroke-missing {
-  stroke: var(--bad);
-  stroke-width: 3;
-  stroke-dasharray: 3 3;
-  opacity: 0.8;
 }
 .stroke-wrong {
   stroke: var(--bad);

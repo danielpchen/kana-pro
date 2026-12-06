@@ -13,7 +13,8 @@ export interface BaseSettings {
 export const scriptsOf = (c: ScriptChoice): Script[] => (c === 'both' ? ['hira', 'kata'] : [c]);
 
 export const DEFAULT_ROWS = ['a', 'ka', 'sa'];
-const LENGTHS = [10, 20, 40];
+/** Questions per session; 0 means every selected kana. */
+const LENGTHS = [10, 20, 40, 0];
 
 interface Props<S extends BaseSettings> {
   settings: S;
@@ -88,7 +89,7 @@ export function SessionSetup<S extends BaseSettings>({ settings, update, pool, i
         <div className="segmented">
           {LENGTHS.map((n) => (
             <button key={n} className={settings.length === n ? 'active' : ''} onClick={() => update({ length: n } as Partial<S>)}>
-              {n}
+              {n === 0 ? t('setup.lengthAll', { n: pool.length }) : n}
             </button>
           ))}
         </div>

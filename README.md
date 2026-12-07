@@ -60,6 +60,7 @@ The main measure is the *chamfer distance*: for each point of one shape, the dis
 3. **Coverage**: every model stroke must have ink near it. Each stroke may first slide a few units toward the ink, since strokes drift independently, and dots and ticks get a larger allowance. A model stroke also counts as written if a drawn stroke of the same shape and length lies nearby, even when it sits lower or further in than the model's. Each drawn stroke can stand in for only one model stroke. A drawn stroke placed further off counts only for the nearest model stroke it resembles, and only if the shapes are very close, so one bar of キ can't stand in for both.
 4. **Stray ink**: no stroke may be far from the model.
 5. **Lookalikes**: the drawing is also fitted onto the kana it could realistically be mistaken for. These are the others in the same script (ね for ぬ) and the same sound in the other script (オ for お). A rival counts only if the drawing reads consistently as it, ゛/゜ included. If one fits clearly better, the answer is wrong. へ and ヘ are drawn the same, so either is accepted for the other.
+6. **せ and セ**: these differ in one detail that the overall shape barely shows. In せ the horizontal is crossed by both downstrokes, while セ's right part hangs from its end. So せ and ぜ need at least two stroke crossings. The reverse check, that セ and ゼ have at most one, isn't used: in generated writing it rejected 12–18% of genuine セ, because a joined or bent stroke easily adds a crossing. As a result, a せ written for セ is often still accepted (about a quarter of generated cases, and more for ぜ written for ゼ).
 
 The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`handwriting.fixtures.ts`). The distortions are wobble, shifted and resized strokes, sheared and bowed strokes, stretching, rotation, random stroke order, reversed strokes, and strokes joined without lifting the pen. From `strokes.test.ts`:
 
@@ -71,7 +72,8 @@ The thresholds (`TOLERANCE`, `RECALL`) were tuned on generated handwriting (`han
 - **A forgotten stroke:** caught in 111 of 115 cases.
 - **Wrong kana:** 4 of 10,218 realistic pairs accepted as each other.
 
-- **Real writing:** drawings traced from users' screenshots that were once wrongly rejected (`user-samples.fixtures.ts`) are all accepted.
+- **せ/セ:** a generated セ is no longer accepted as せ (13% before the crossing check), nor ゼ as ぜ (25% before).
+- **Real writing:** drawings traced from users' screenshots (`user-samples.fixtures.ts`) are judged as they should be. Those wrongly rejected are now accepted, and a セ written for せ is rejected.
 
 When a drawing is rejected, the app doesn't guess at the reason; it shows the model to compare with.
 

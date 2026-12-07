@@ -491,6 +491,41 @@ function matchStrokes(model: Pt[][], drawn: Pt[][], opts = RECALL): number[] {
   }
   return out;
 }
+/**
+ * How many times the strokes cross each other (or a stroke crosses itself, as
+ * when two strokes are joined without lifting the pen).
+ */
+export function crossings(strokes: Pt[][]): number {
+  const hit = (p: Pt, q: Pt, r: Pt, s: Pt) => {
+    const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
+    if (!d) return false;
+    const t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d;
+    const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
+    return t >= 0 && t < 1 && u >= 0 && u < 1;
+  };
+  // Distance along each stroke, so a wobble's tiny self-loop isn't counted.
+  const along = strokes.map((s) => s.reduce<number[]>((c, p, i) => [...c, i ? c[i - 1] + dist(s[i - 1], p) : 0], []));
+  let n = 0;
+  for (let a = 0; a < strokes.length; a++)
+    for (let b = a; b < strokes.length; b++)
+      for (let i = 0; i < strokes[a].length - 1; i++)
+        for (let j = a === b ? i + 2 : 0; j < strokes[b].length - 1; j++)
+          if ((a !== b || along[a][j] - along[a][i] > 6) && hit(strokes[a][i], strokes[a][i + 1], strokes[b][j], strokes[b][j + 1])) n++;
+  return n;
+}
+
+/**
+ * せ and セ differ in one detail the overall shape barely shows: in せ the
+ * horizontal is crossed by both downstrokes, while セ's right part hangs from
+ * its end. So a drawing of せ/ぜ needs at least two crossings. (The reverse,
+ * at most one crossing for セ/ゼ, would reject too much genuine セ: a joined
+ * or bent stroke easily adds a crossing.)
+ */
+const MIN_CROSSINGS: Record<string, { n: number; otherwise: string }> = {
+  せ: { n: 2, otherwise: 'セ' },
+  ぜ: { n: 2, otherwise: 'ゼ' },
+};
+
 const coverLimit = (len: number, opts = RECALL) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
 
 /**
@@ -583,6 +618,8 @@ export interface RecallMeasure {
   /** Chamfer distance to the target, and to the best-fitting unrelated kana. */
   own: number;
   rival?: { char: string; score: number };
+  /** How often the strokes (without ゛/゜) cross, for kana told apart by it (see MIN_CROSSINGS). */
+  crossings?: number;
 }
 
 /** How well a drawing fits kana `r` after best-fit alignment (chamfer distance; lower is better). */
@@ -627,7 +664,8 @@ export function measureRecall(
       break;
     }
   }
-  return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival };
+  const cross = MIN_CROSSINGS[char] ? crossings(body) : undefined;
+  return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival, crossings: cross };
 }
 
 /** Apply the thresholds in `opts` to a measurement. */
@@ -652,6 +690,9 @@ export function decideRecall(m: RecallMeasure | null, char: string, opts = RECAL
   if (m.stray.some((d) => d > opts.extra)) return fail('extra');
   // 4. No unrelated kana should fit clearly better.
   if (m.rival && m.own > m.rival.score * opts.margin) return fail('lookalike', { lookalike: m.rival.char });
+  // 5. Kana told apart by how their strokes cross (せ/セ).
+  const need = MIN_CROSSINGS[char];
+  if (need && m.crossings !== undefined && m.crossings < need.n) return fail('lookalike', { lookalike: need.otherwise });
   return { correct: true, reason: 'ok', aligned: m.aligned, uncovered: [] };
 }
 

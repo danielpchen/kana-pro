@@ -17,7 +17,7 @@ import {
 } from './strokes';
 import { rivalsFor } from './rivals';
 import { rng, scrawl, type Messiness } from './handwriting.fixtures';
-import { USER_SAMPLES } from './user-samples.fixtures';
+import { USER_SAMPLES, USER_WRONG } from './user-samples.fixtures';
 
 /** Characters the Write mode asks for (no standalone small kana). */
 const WRITABLE = ITEMS.filter(isWritable).map((i) => i.char);
@@ -243,6 +243,23 @@ describe('from memory: is it recognisable?', () => {
     for (const { char, strokes } of USER_SAMPLES) {
       const r = judgeRecall(strokes, char, rivalsFor(char));
       expect(r.correct, `${char}: ${r.reason}`).toBe(true);
+    }
+  });
+
+  it('does not take セ for せ, or ゼ for ぜ', () => {
+    const rand = rng(3);
+    for (const [drawn, asked] of [['セ', 'せ'], ['ゼ', 'ぜ']]) {
+      let accepted = 0;
+      for (let k = 0; k < 100; k++)
+        if (judgeRecall(scrawl(drawn, rand, { amt: 1, reverse: 0.5, shuffle: true }), asked, rivalsFor(asked)).correct) accepted++;
+      expect(accepted, `${drawn} accepted as ${asked}`).toBeLessThan(3);
+    }
+  }, 120_000);
+
+  it('rejects real writing of a different kana that was once wrongly accepted', () => {
+    for (const { char, drawn, strokes } of USER_WRONG) {
+      const r = judgeRecall(strokes, char, rivalsFor(char));
+      expect(r.correct, `${drawn} accepted as ${char}`).toBe(false);
     }
   });
 });

@@ -52,7 +52,7 @@ export const zhHant: Record<Key, string> = {
   'learn.originExt': '以「{b}」加小寫「{s}」，表示外來語的發音。',
   'learn.counterpart': '{script}寫法',
   'learn.tryWriting': '試著寫寫看',
-  'learn.close': '關閉',
+  'learn.done': '完成',
   'learn.prev': '上一個',
   'learn.next': '下一個',
   'learn.noSound': '此瀏覽器沒有可用的日語語音。',

@@ -50,7 +50,7 @@ export const en = {
   'learn.originExt': '{b} plus a small {s}, used to write sounds from other languages.',
   'learn.counterpart': 'In {script}',
   'learn.tryWriting': 'Try writing it',
-  'learn.close': 'Close',
+  'learn.done': 'Done',
   'learn.prev': 'Previous',
   'learn.next': 'Next',
   'learn.noSound': 'No Japanese voice is available in this browser.',

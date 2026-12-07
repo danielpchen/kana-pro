@@ -29,6 +29,22 @@ export function Learn() {
 
   const visible = useMemo(() => ITEMS.filter((i) => i.script === script), [script]);
 
+  // The open kana gets a history entry of its own, so the phone's back gesture
+  // closes it instead of leaving Learn. Moving between kana reuses the entry.
+  const isOpen = open !== null;
+  useEffect(() => {
+    if (isOpen && !history.state?.kanaSheet) history.pushState({ kanaSheet: true }, '');
+  }, [isOpen]);
+  useEffect(() => {
+    const onPop = () => {
+      if (!history.state?.kanaSheet) setOpen(null);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  // Closing by button goes back through history too, so no stale entry is left behind.
+  const close = () => (history.state?.kanaSheet ? history.back() : setOpen(null));
+
   return (
     <div className="page">
       <ScriptTabs value={script} onChange={(s) => setSettings({ script: s as Script })} />
@@ -59,7 +75,7 @@ export function Learn() {
         );
       })}
       <p className="hint">{t('learn.legend')}</p>
-      {open && <KanaDetail char={open} list={visible} onNavigate={setOpen} onClose={() => setOpen(null)} />}
+      {open && <KanaDetail char={open} list={visible} onNavigate={setOpen} onClose={close} />}
     </div>
   );
 }
@@ -132,8 +148,8 @@ function KanaDetail({
           <button className="btn btn-quiet" onClick={() => next && onNavigate(next.char)} disabled={!next} aria-label={t('learn.next')}>
             ›
           </button>
-          <button className="btn btn-quiet close" onClick={onClose} aria-label={t('learn.close')}>
-            ✕
+          <button className="btn sheet-done" onClick={onClose}>
+            {t('learn.done')}
           </button>
         </div>
 
@@ -186,6 +202,10 @@ function KanaDetail({
             )}
           </section>
         )}
+
+        <button className="btn sheet-done sheet-done-bottom" onClick={onClose}>
+          {t('learn.done')}
+        </button>
       </div>
     </div>
   );

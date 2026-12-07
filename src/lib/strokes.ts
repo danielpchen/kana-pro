@@ -491,20 +491,26 @@ function matchStrokes(model: Pt[][], drawn: Pt[][], opts = RECALL): number[] {
   }
   return out;
 }
+/** Where segment p–q crosses segment r–s, if it does. */
+function segmentHit(p: Pt, q: Pt, r: Pt, s: Pt): Pt | null {
+  const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
+  if (!d) return null;
+  const t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d;
+  const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
+  return t >= 0 && t < 1 && u >= 0 && u < 1 ? { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) } : null;
+}
+
+/** Distance along a stroke to each of its points. */
+const alongStroke = (s: Pt[]) => s.reduce<number[]>((c, p, i) => [...c, i ? c[i - 1] + dist(s[i - 1], p) : 0], []);
+
 /**
  * How many times the strokes cross each other (or a stroke crosses itself, as
  * when two strokes are joined without lifting the pen).
  */
 export function crossings(strokes: Pt[][]): number {
-  const hit = (p: Pt, q: Pt, r: Pt, s: Pt) => {
-    const d = (q.x - p.x) * (s.y - r.y) - (q.y - p.y) * (s.x - r.x);
-    if (!d) return false;
-    const t = ((r.x - p.x) * (s.y - r.y) - (r.y - p.y) * (s.x - r.x)) / d;
-    const u = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
-    return t >= 0 && t < 1 && u >= 0 && u < 1;
-  };
+  const hit = (p: Pt, q: Pt, r: Pt, s: Pt) => !!segmentHit(p, q, r, s);
   // Distance along each stroke, so a wobble's tiny self-loop isn't counted.
-  const along = strokes.map((s) => s.reduce<number[]>((c, p, i) => [...c, i ? c[i - 1] + dist(s[i - 1], p) : 0], []));
+  const along = strokes.map(alongStroke);
   let n = 0;
   for (let a = 0; a < strokes.length; a++)
     for (let b = a; b < strokes.length; b++)
@@ -525,6 +531,73 @@ const MIN_CROSSINGS: Record<string, { n: number; otherwise: string }> = {
   せ: { n: 2, otherwise: 'セ' },
   ぜ: { n: 2, otherwise: 'ゼ' },
 };
+
+/**
+ * The reverse: セ/ゼ must not have せ's third stroke, a near-vertical one that
+ * truly crosses the horizontal (running on past it both ways) to the right of
+ * the stroke that bends at the bottom. セ's right part hangs from the end of
+ * the horizontal, so it never qualifies. (ㄝ has the same build as せ.)
+ */
+const NO_RIGHT_VERTICAL: Record<string, string> = { セ: 'せ', ゼ: 'ぜ' };
+const RIGHT_VERTICAL = {
+  /** Most a "vertical" may lean, and a "horizontal" may slope (degrees). */
+  lean: 30,
+  slope: 50,
+  /** How far along the vertical, either side of the crossing, its direction is taken. */
+  reach: 12,
+  /** How far right of the bending stroke the crossing must be. */
+  apart: 12,
+  /** Bumps allowed when climbing the bending stroke from its lowest point. */
+  slack: 6,
+};
+
+export function hasRightVertical(strokes: Pt[][], o = RIGHT_VERTICAL): boolean {
+  strokes = strokes.filter((s) => s.length > 1);
+  if (!strokes.length) return false;
+  const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
+  const along = strokes.map(alongStroke);
+  // The bending stroke reaches lowest. Its downstroke is found by climbing from that
+  // lowest point, whichever way along the stroke climbs higher (the other way is the
+  // bottom's rightward tail, or a stroke joined to it).
+  let B = strokes[0], lowest = 0, low = -Infinity;
+  for (const s of strokes) s.forEach((p, i) => { if (p.y > low) { low = p.y; B = s; lowest = i; } });
+  const climb = (step: number) => {
+    const run: Pt[] = [];
+    let top = Infinity;
+    for (let k = lowest; k >= 0 && k < B.length; k += step) {
+      if (B[k].y > top + o.slack) break;
+      top = Math.min(top, B[k].y);
+      run.push(B[k]);
+    }
+    return { run, top };
+  };
+  const a = climb(-1), b = climb(1), up = a.top < b.top ? a : b;
+  const upper = up.run.filter((p) => p.y < up.top + 12);
+  const bendX = upper.reduce((t, p) => t + p.x, 0) / upper.length;
+
+  /** Point at distance d along stroke s (the first sample at or past it). */
+  const at = (s: number, d: number) => strokes[s][along[s].findIndex((c) => c >= d)];
+  for (let h = 0; h < strokes.length; h++)
+    for (let v = 0; v < strokes.length; v++)
+      for (let i = 0; i < strokes[h].length - 1; i++)
+        for (let j = 0; j < strokes[v].length - 1; j++) {
+          if (h === v && Math.abs(along[h][j] - along[h][i]) <= 6) continue;
+          const p = segmentHit(strokes[h][i], strokes[h][i + 1], strokes[v][j], strokes[v][j + 1]);
+          if (!p || p.x - bendX < o.apart) continue;
+          // Stroke h is near-horizontal here (over the same reach)...
+          const hd = at(h, along[h][i] - o.reach) ?? strokes[h][0];
+          const he = at(h, along[h][i + 1] + o.reach) ?? strokes[h][strokes[h].length - 1];
+          if (Math.abs(he.y - hd.y) > Math.abs(he.x - hd.x) * tan(o.slope)) continue;
+          // ...and stroke v near-vertical, running on `reach` both ways.
+          const d = along[v][j] + dist(strokes[v][j], p);
+          if (d < o.reach || d + o.reach > along[v][along[v].length - 1]) continue;
+          const from = at(v, d - o.reach), to = at(v, d + o.reach);
+          const dx = to.x - from.x, dy = to.y - from.y;
+          if (Math.abs(dx) > Math.abs(dy) * tan(o.lean)) continue;
+          if (Math.min(from.y, to.y) <= p.y - o.reach / 2 && Math.max(from.y, to.y) >= p.y + o.reach / 2) return true;
+        }
+  return false;
+}
 
 const coverLimit = (len: number, opts = RECALL) => opts.cover * (1 + opts.shortBonus * Math.max(0, 1 - len / opts.shortLen));
 
@@ -620,6 +693,8 @@ export interface RecallMeasure {
   rival?: { char: string; score: number };
   /** How often the strokes (without ゛/゜) cross, for kana told apart by it (see MIN_CROSSINGS). */
   crossings?: number;
+  /** Whether it has せ's third stroke, for セ/ゼ (see NO_RIGHT_VERTICAL). */
+  rightVertical?: boolean;
 }
 
 /** How well a drawing fits kana `r` after best-fit alignment (chamfer distance; lower is better). */
@@ -665,7 +740,8 @@ export function measureRecall(
     }
   }
   const cross = MIN_CROSSINGS[char] ? crossings(body) : undefined;
-  return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival, crossings: cross };
+  const rightVertical = NO_RIGHT_VERTICAL[char] ? hasRightVertical(body) : undefined;
+  return { aligned, want: markOf(char), mark, cover, baseLen: t.base.map(pathLength), stray, own, rival, crossings: cross, rightVertical };
 }
 
 /** Apply the thresholds in `opts` to a measurement. */
@@ -693,6 +769,7 @@ export function decideRecall(m: RecallMeasure | null, char: string, opts = RECAL
   // 5. Kana told apart by how their strokes cross (せ/セ).
   const need = MIN_CROSSINGS[char];
   if (need && m.crossings !== undefined && m.crossings < need.n) return fail('lookalike', { lookalike: need.otherwise });
+  if (m.rightVertical && NO_RIGHT_VERTICAL[char]) return fail('lookalike', { lookalike: NO_RIGHT_VERTICAL[char] });
   return { correct: true, reason: 'ok', aligned: m.aligned, uncovered: [] };
 }
 

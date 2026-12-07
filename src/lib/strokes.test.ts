@@ -18,6 +18,7 @@ import {
 import { rivalsFor } from './rivals';
 import { rng, scrawl, type Messiness } from './handwriting.fixtures';
 import { USER_SAMPLES, USER_WRONG } from './user-samples.fixtures';
+import STROKE_DATA from '../data/strokes.json';
 
 /** Characters the Write mode asks for (no standalone small kana). */
 const WRITABLE = ITEMS.filter(isWritable).map((i) => i.char);
@@ -253,6 +254,23 @@ describe('from memory: is it recognisable?', () => {
       for (let k = 0; k < 100; k++)
         if (judgeRecall(scrawl(drawn, rand, { amt: 1, reverse: 0.5, shuffle: true }), asked, rivalsFor(asked)).correct) accepted++;
       expect(accepted, `${drawn} accepted as ${asked}`).toBeLessThan(3);
+    }
+  }, 120_000);
+
+  it('does not take せ for セ, or ぜ for ゼ', () => {
+    const rand = rng(5);
+    // ㄝ has せ's build (two downstrokes crossing the horizontal), written straight and square.
+    const ye = { strokes: ['M15,46L95,42', 'M71,20L71,64', 'M36,22L36,83L92,83'], labels: [] };
+    (STROKE_DATA as Record<string, unknown>)['ㄝ'] = ye;
+    try {
+      for (const [drawn, asked] of [['せ', 'セ'], ['ぜ', 'ゼ'], ['ㄝ', 'セ']]) {
+        let accepted = 0;
+        for (let k = 0; k < 100; k++)
+          if (judgeRecall(scrawl(drawn, rand, { amt: 1, reverse: 0.5, shuffle: true }), asked, rivalsFor(asked)).correct) accepted++;
+        expect(accepted, `${drawn} accepted as ${asked}`).toBeLessThan(drawn === 'ㄝ' ? 10 : 3);
+      }
+    } finally {
+      delete (STROKE_DATA as Record<string, unknown>)['ㄝ'];
     }
   }, 120_000);
 

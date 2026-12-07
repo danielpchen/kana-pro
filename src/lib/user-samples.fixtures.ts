@@ -71,13 +71,6 @@ export const USER_WRONG: { char: string; drawn: string; strokes: Pt[][] }[] = [
       px([[330, 1185], [420, 1100], [500, 1030], [550, 990], [555, 1000], [530, 1060], [505, 1120], [490, 1170]]),
     ],
   },
-];
-
-/**
- * Wrongly accepted, and still accepted: no reliable rule found yet. Telling ぜ
- * from ゼ by its crossings rejected 12–18% of genuine ゼ in generated writing.
- */
-export const USER_WRONG_OPEN: { char: string; drawn: string; strokes: Pt[][] }[] = [
   {
     // ぜ: the right stroke crosses the horizontal instead of hanging from its end.
     char: 'ゼ',

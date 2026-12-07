@@ -15,6 +15,10 @@ const px = (pts: [number, number][]): Pt[] => {
   return out;
 };
 
+/** A closed loop (a ゜), as an ellipse in pixels. */
+const loop = (cx: number, cy: number, rx: number, ry: number): Pt[] =>
+  px(Array.from({ length: 13 }, (_, i): [number, number] => [cx + rx * Math.cos((i / 12) * 2 * Math.PI), cy + ry * Math.sin((i / 12) * 2 * Math.PI)]));
+
 export const USER_SAMPLES: { char: string; strokes: Pt[][] }[] = [
   {
     char: 'ど',
@@ -41,6 +45,42 @@ export const USER_SAMPLES: { char: string; strokes: Pt[][] }[] = [
       px([[465, 1035], [520, 1050], [560, 1080], [580, 1120]]),
       px([[560, 940], [585, 955], [610, 970]]),
       px([[620, 905], [645, 922], [665, 945]]),
+    ],
+  },
+  {
+    // Last stroke written as an L rather than a short diagonal.
+    char: 'ポ',
+    strokes: [
+      px([[345, 1018], [440, 1008], [525, 1000]]),
+      px([[447, 950], [448, 1080], [450, 1215]]),
+      px([[400, 1055], [372, 1080], [358, 1110], [362, 1140], [370, 1165]]),
+      px([[510, 1080], [512, 1115], [520, 1140], [545, 1158], [585, 1155]]),
+      loop(642, 932, 38, 26),
+    ],
+  },
+];
+
+/** Real drawings of a different kana that were once wrongly accepted as `char`. */
+export const USER_WRONG: { char: string; drawn: string; strokes: Pt[][] }[] = [
+  {
+    // ぜ: the right stroke crosses the horizontal instead of hanging from its end.
+    char: 'ゼ',
+    drawn: 'ぜ',
+    strokes: [
+      px([[325, 1095], [450, 1080], [560, 1045]]),
+      px([[520, 985], [515, 1060], [535, 1155]]),
+      px([[420, 1050], [400, 1110], [415, 1180], [460, 1235], [520, 1262], [570, 1250]]),
+      px([[670, 940], [690, 965]]),
+      px([[720, 935], [700, 975]]),
+    ],
+  },
+  {
+    // セ: one rising stroke that hooks down, with nothing crossing it.
+    char: 'せ',
+    drawn: 'セ',
+    strokes: [
+      px([[410, 995], [405, 1130], [410, 1230], [440, 1285], [490, 1295], [535, 1290]]),
+      px([[330, 1185], [420, 1100], [500, 1030], [550, 990], [555, 1000], [530, 1060], [505, 1120], [490, 1170]]),
     ],
   },
 ];

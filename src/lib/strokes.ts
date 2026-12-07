@@ -415,7 +415,7 @@ export const RECALL = {
   /** Strokes shorter than this get the bonus, in proportion. */
   shortLen: 20,
   /** A drawn stroke counts as stray if it is on average this far from the target. */
-  extra: 11,
+  extra: 12.5,
   /** An unrelated kana must fit this much better than the target to overrule it. */
   margin: 1.4,
   /** Mark detection: how far outside the family's mark area a ゛/゜ may land. */

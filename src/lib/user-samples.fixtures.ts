@@ -83,4 +83,16 @@ export const USER_WRONG: { char: string; drawn: string; strokes: Pt[][] }[] = [
       px([[720, 935], [700, 975]]),
     ],
   },
+  {
+    // ぜ: the right stroke only just reaches above the horizontal, close to the bending stroke.
+    char: 'ゼ',
+    drawn: 'ぜ',
+    strokes: [
+      px([[338, 1075], [400, 1050], [470, 1028], [540, 1010], [575, 1000]]),
+      px([[505, 990], [498, 1040], [495, 1105]]),
+      px([[465, 995], [432, 1060], [412, 1130], [420, 1180], [458, 1213], [510, 1220], [565, 1200]]),
+      px([[640, 945], [641, 1000]]),
+      px([[695, 950], [698, 1010]]),
+    ],
+  },
 ];

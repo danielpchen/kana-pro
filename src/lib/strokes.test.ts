@@ -267,7 +267,7 @@ describe('from memory: is it recognisable?', () => {
         let accepted = 0;
         for (let k = 0; k < 100; k++)
           if (judgeRecall(scrawl(drawn, rand, { amt: 1, reverse: 0.5, shuffle: true }), asked, rivalsFor(asked)).correct) accepted++;
-        expect(accepted, `${drawn} accepted as ${asked}`).toBeLessThan(drawn === 'ㄝ' ? 10 : 3);
+        expect(accepted, `${drawn} accepted as ${asked}`).toBeLessThan(drawn === 'ㄝ' ? 5 : 3);
       }
     } finally {
       delete (STROKE_DATA as Record<string, unknown>)['ㄝ'];

@@ -534,19 +534,22 @@ const MIN_CROSSINGS: Record<string, { n: number; otherwise: string }> = {
 
 /**
  * The reverse: セ/ゼ must not have せ's third stroke, a near-vertical one that
- * truly crosses the horizontal (running on past it both ways) to the right of
- * the stroke that bends at the bottom. セ's right part hangs from the end of
- * the horizontal, so it never qualifies. (ㄝ has the same build as せ.)
+ * crosses the horizontal to the right of the stroke that bends at the bottom.
+ * セ's right part hangs from the end of the horizontal, so it never qualifies.
+ * (ㄝ has the same build as せ.) It must reach a little above the horizontal:
+ * merely touching it, as a wobble at セ's corner can, isn't crossing.
  */
 const NO_RIGHT_VERTICAL: Record<string, string> = { セ: 'せ', ゼ: 'ぜ' };
 const RIGHT_VERTICAL = {
   /** Most a "vertical" may lean, and a "horizontal" may slope (degrees). */
   lean: 30,
   slope: 50,
-  /** How far along the vertical, either side of the crossing, its direction is taken. */
+  /** How far along each stroke, either side of the crossing, its direction is taken. */
   reach: 12,
+  /** How far above the horizontal the vertical must reach. */
+  above: 3,
   /** How far right of the bending stroke the crossing must be. */
-  apart: 12,
+  apart: 5,
   /** Bumps allowed when climbing the bending stroke from its lowest point. */
   slack: 6,
 };
@@ -559,21 +562,23 @@ export function hasRightVertical(strokes: Pt[][], o = RIGHT_VERTICAL): boolean {
   // The bending stroke reaches lowest. Its downstroke is found by climbing from that
   // lowest point, whichever way along the stroke climbs higher (the other way is the
   // bottom's rightward tail, or a stroke joined to it).
-  let B = strokes[0], lowest = 0, low = -Infinity;
-  for (const s of strokes) s.forEach((p, i) => { if (p.y > low) { low = p.y; B = s; lowest = i; } });
+  let bent = 0, lowest = 0, low = -Infinity;
+  strokes.forEach((s, si) => s.forEach((p, i) => { if (p.y > low) { low = p.y; bent = si; lowest = i; } }));
+  const B = strokes[bent];
   const climb = (step: number) => {
-    const run: Pt[] = [];
+    const run: number[] = [];
     let top = Infinity;
     for (let k = lowest; k >= 0 && k < B.length; k += step) {
       if (B[k].y > top + o.slack) break;
       top = Math.min(top, B[k].y);
-      run.push(B[k]);
+      run.push(k);
     }
     return { run, top };
   };
   const a = climb(-1), b = climb(1), up = a.top < b.top ? a : b;
-  const upper = up.run.filter((p) => p.y < up.top + 12);
-  const bendX = upper.reduce((t, p) => t + p.x, 0) / upper.length;
+  const upper = up.run.filter((k) => B[k].y < up.top + 12);
+  const bendX = upper.reduce((t, k) => t + B[k].x, 0) / upper.length;
+  const downstroke = new Set(up.run);
 
   /** Point at distance d along stroke s (the first sample at or past it). */
   const at = (s: number, d: number) => strokes[s][along[s].findIndex((c) => c >= d)];
@@ -582,19 +587,21 @@ export function hasRightVertical(strokes: Pt[][], o = RIGHT_VERTICAL): boolean {
       for (let i = 0; i < strokes[h].length - 1; i++)
         for (let j = 0; j < strokes[v].length - 1; j++) {
           if (h === v && Math.abs(along[h][j] - along[h][i]) <= 6) continue;
+          if (v === bent && (downstroke.has(j) || downstroke.has(j + 1))) continue; // the bending stroke itself
           const p = segmentHit(strokes[h][i], strokes[h][i + 1], strokes[v][j], strokes[v][j + 1]);
           if (!p || p.x - bendX < o.apart) continue;
           // Stroke h is near-horizontal here (over the same reach)...
           const hd = at(h, along[h][i] - o.reach) ?? strokes[h][0];
           const he = at(h, along[h][i + 1] + o.reach) ?? strokes[h][strokes[h].length - 1];
           if (Math.abs(he.y - hd.y) > Math.abs(he.x - hd.x) * tan(o.slope)) continue;
-          // ...and stroke v near-vertical, running on `reach` both ways.
-          const d = along[v][j] + dist(strokes[v][j], p);
-          if (d < o.reach || d + o.reach > along[v][along[v].length - 1]) continue;
-          const from = at(v, d - o.reach), to = at(v, d + o.reach);
-          const dx = to.x - from.x, dy = to.y - from.y;
-          if (Math.abs(dx) > Math.abs(dy) * tan(o.lean)) continue;
-          if (Math.min(from.y, to.y) <= p.y - o.reach / 2 && Math.max(from.y, to.y) >= p.y + o.reach / 2) return true;
+          // ...and stroke v near-vertical (up to `reach` either way, as far as it goes),
+          // reaching `above` over the horizontal and on below it.
+          const d = along[v][j] + dist(strokes[v][j], p), len = along[v][along[v].length - 1];
+          const e1 = at(v, Math.max(0, d - o.reach)), e2 = at(v, Math.min(len, d + o.reach));
+          const top = e1.y < e2.y ? e1 : e2, bot = e1.y < e2.y ? e2 : e1;
+          if (p.y - top.y < o.above || bot.y <= p.y) continue;
+          if (Math.abs(bot.x - top.x) > Math.abs(bot.y - top.y) * tan(o.lean)) continue;
+          return true;
         }
   return false;
 }
